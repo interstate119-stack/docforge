@@ -1,0 +1,332 @@
+/* DocForge Part 4: AI. Built-in design engine plus optional local LLM (in-browser .gguf via wllama, or Ollama). Requires Part 1.
+   - Engine loads from ./engine/esm/ if present, otherwise from jsDelivr. The model always stays on your disk.
+   - Fixes: "make it yellow"-style color commands; loading watchdog; default context 2048. */
+(()=>{'use strict';
+const D=window.DF;if(!D)return;
+const{esc,cap,THEMES}=D;
+const bot=(t,a)=>D.bot(t,a);
+
+/* ================= Vocabulary ================= */
+const DECKW=/\b(slides?|slideshow|deck|presentation|pitch|keynote|powerpoint|pptx)\b/;
+const DOCW=/\b(docs?|document|report|essay|letter|memo|proposal|article|newsletter|resume|cv|handout|worksheet|guide|paper|brief|word|write-?up|notes|outline)\b/;
+const THEME_WORDS=[[/\b(dark|night|black|midnight)\b/,'dark'],[/\b(neon|tech|cyber|futuristic|gaming|sci-?fi)\b/,'neon'],[/\b(corporate|business|professional|formal|executive)\b/,'corporate'],
+ [/\b(minimal|minimalist|clean|simple|monochrome)\b/,'minimal'],[/\b(elegant|luxury|classic|wedding|vintage)\b/,'elegant'],[/\b(playful|fun|kids?|colou?rful|bright)\b/,'playful'],
+ [/\b(nature|green|eco|environment\w*|garden|forest)\b/,'nature'],[/\b(ocean|blue|sea|water|marine|calm)\b/,'ocean'],[/\b(sunset|warm|orange|autumn|fall)\b/,'sunset'],[/\b(modern|sleek|startup)\b/,'modern']];
+const FONT_WORDS=[[/\bsans[- ]?serif\b|\bsans\b/,'Arial'],[/\bserif\b/,'Georgia'],[/\b(mono\w*|code|typewriter)\b/,'Courier New'],[/\bgeorgia\b/,'Georgia'],[/\barial\b/,'Arial'],
+ [/\bverdana\b/,'Verdana'],[/\btahoma\b/,'Tahoma'],[/\btrebuchet\b/,'Trebuchet MS'],[/\btimes\b/,'Times New Roman'],[/\bcourier\b/,'Courier New']];
+const themeFrom=l=>(THEME_WORDS.find(([r])=>r.test(l))||[])[1]||null;
+const fontFrom=l=>(FONT_WORDS.find(([r])=>r.test(l))||[])[1]||null;
+const FALLC={red:'#ef4444',orange:'#f97316',yellow:'#facc15',green:'#22c55e',teal:'#14b8a6',blue:'#3b82f6',navy:'#1e3a8a',purple:'#a855f7',pink:'#ec4899',black:'#111111',white:'#ffffff',gray:'#9ca3af',gold:'#d4a017'};
+const colorsIn=s=>D.colorsIn?D.colorsIn(s):[...String(s).matchAll(new RegExp('#[0-9a-f]{6}\\b|\\b('+Object.keys(FALLC).join('|')+')\\b','gi'))].map(m=>({hex:m[0][0]==='#'?m[0]:FALLC[m[0].toLowerCase()],name:m[0].toLowerCase()}));
+const shapeKey=l=>D.shapeKey?D.shapeKey(l):null;
+const WORDN={one:1,two:2,three:3,four:4,five:5,six:6};
+const toTitle=s=>s.replace(/\b([a-z])([a-z']*)/g,(m,a,b,o)=>o>0&&/^(a|an|the|and|or|of|for|to|in|on|at|by|with|vs)$/.test(m)?m:a.toUpperCase()+b);
+
+/* ================= Content templates ({T} = topic) ================= */
+const GENRES={
+ pitch:{k:/\b(pitch|startup|investors?|fundrais\w*|venture|seed round)\b/,sub:'Investor Presentation',s:[
+  ['The Problem','People dealing with {T} face friction that costs time, money and focus.',['Current options are slow, fragmented or costly','Users rely on workarounds','The pain grows as needs scale']],
+  ['Our Solution','{T} removes that friction with a simple, focused experience.',['One streamlined workflow','Built for speed and clarity','Value from day one']],
+  ['Market Opportunity','Demand for {T} is growing as people look for better alternatives.',['Large, expanding market','Clear early-adopter segment','Tailwinds from changing habits']],
+  ['How It Works','A quick look at {T} in action.',['Get started in minutes','Core feature solves the main pain','Grows with the customer']],
+  ['Business Model','{T} earns revenue in a way that scales with customer value.',['Subscription or usage-based pricing','Healthy margins at scale','Upsells and referrals']],
+  ['Traction','Early signals show real demand for {T}.',['Growing active users','Strong retention and feedback','Partnerships in the pipeline']],
+  ['Team','The people who will make {T} succeed.',['Founders with domain expertise','Proven execution record','Advisors in product and growth']],
+  ['The Ask','We are raising to accelerate {T} over the next 18 months.',['Grow the team','Expand go-to-market','Hit key milestones']]]},
+ lesson:{k:/\b(lesson|class|teach\w*|lecture|course|students?|school|training|workshop|tutorial|explain\w*|learn\w*|graders?)\b/,sub:'Lesson',s:[
+  ['Learning Objectives','By the end of this lesson you will understand the essentials of {T}.',['Explain the core ideas of {T}','Apply them to real examples','Avoid common mistakes']],
+  ['Background','Context that makes {T} easier to understand.',['Where {T} comes from','Why it matters today','Key terms to know']],
+  ['Key Concepts','The building blocks of {T}.',['The foundation','How the parts connect','Putting it into practice']],
+  ['Worked Example','Seeing {T} step by step.',['Set up the scenario','Walk through each step','Check the result']],
+  ['Practice Activity','Try {T} on your own or with a partner.',['Complete a short exercise','Compare your approach','Share one insight']],
+  ['Summary','Key takeaways about {T}.',['Recap the main ideas','Link back to the objectives','Preview what comes next']]]},
+ report:{k:/\b(report|analysis|research|study|findings|review|audit|assessment|survey)\b/,sub:'Report',s:[
+  ['Executive Summary','This report reviews {T}, highlights key findings and recommends next steps.',['Purpose and scope','Most important findings','Top recommendations']],
+  ['Background','Why {T} was examined and the context behind it.',['Current situation','What prompted this review','Key stakeholders']],
+  ['Methodology','How information about {T} was gathered and evaluated.',['Sources and data reviewed','Criteria used for analysis','Limitations to keep in mind']],
+  ['Key Findings','What the analysis of {T} revealed.',['The main trend','A notable gap','An emerging opportunity']],
+  ['Analysis','What the findings mean for {T}.',['Root causes','Impact on goals','Risks if nothing changes']],
+  ['Recommendations','Actions to take on {T}.',['Prioritize the highest-impact changes','Assign clear owners','Measure progress regularly']],
+  ['Next Steps','How to move forward with {T}.',['Agree on priorities','Set a timeline','Review results in 90 days']]]},
+ marketing:{k:/\b(marketing|campaign|brand\w*|advertis\w*|social media|go-to-market|sales|launch)\b/,sub:'Marketing Plan',s:[
+  ['Overview','A plan to grow awareness and demand for {T}.',['Goals for this campaign','What success looks like','Timeline at a glance']],
+  ['Target Audience','Who {T} is for and what they care about.',['Primary audience','Their biggest needs','Where they spend time']],
+  ['Key Message','The one idea people should remember about {T}.',['Core value proposition','Proof points','Tone of voice']],
+  ['Channels','Where we will promote {T}.',['Social media','Email and community','Partnerships and PR']],
+  ['Content Plan','What we will publish to support {T}.',['Hero content pieces','Weekly posting rhythm','Repurposing across channels']],
+  ['Budget','How spending on {T} is allocated.',['Paid media','Content production','Tools and testing']],
+  ['Measuring Success','How we will track results for {T}.',['Reach and engagement','Leads and conversions','Cost per result']]]},
+ event:{k:/\b(event|wedding|party|conference|meetup|birthday|festival|gala|trip|vacation|itinerary|reunion)\b/,sub:'Event Plan',s:[
+  ['Overview','Everything you need to know about {T}.',['Purpose and theme','Date and location','Who is invited']],
+  ['Schedule','How the day of {T} will run.',['Arrival and welcome','Main program','Closing and farewell']],
+  ['Venue & Logistics','Where {T} happens and how it works.',['Venue details','Transport and parking','Accessibility']],
+  ['Guests & Invitations','Managing the guest list for {T}.',['Invitation timeline','RSVP tracking','Special requirements']],
+  ['Budget','What {T} will cost.',['Venue and catering','Decor and entertainment','Contingency fund']],
+  ['Checklist','Final to-dos before {T}.',['Confirm vendors','Prepare materials','Brief helpers']]]},
+ plan:{k:/\b(plan|project|roadmap|strategy|proposal|initiative|okrs?|goals?)\b/,sub:'Project Plan',s:[
+  ['Goals','What {T} aims to achieve.',['Primary objective','Supporting objectives','What success looks like']],
+  ['Scope','What is in and out of scope for {T}.',['Included deliverables','Out of scope','Key assumptions']],
+  ['Timeline','The main phases of {T}.',['Phase 1: discovery and planning','Phase 2: build and test','Phase 3: launch and review']],
+  ['Team & Roles','Who is responsible for {T}.',['Project lead','Core contributors','Stakeholders and approvers']],
+  ['Budget & Resources','What {T} needs to succeed.',['Estimated budget','Tools and materials','Time commitments']],
+  ['Risks & Mitigation','What could go wrong with {T}, and how we respond.',['Schedule delays','Resource constraints','Changing requirements']],
+  ['Success Metrics','How we will measure {T}.',['Key performance indicators','Review checkpoints','Reporting cadence']]]},
+ generic:{k:/$^/,sub:'Overview',s:[
+  ['Introduction','{T} is worth understanding. This covers what it is, why it matters and where it is heading.',['What {T} is','Why it matters now','What we will cover']],
+  ['Why It Matters','{T} has a real impact on people and outcomes.',['Saves time and resources','Creates new opportunities','Shapes future decisions']],
+  ['Key Ideas','The core ideas behind {T}, in plain language.',['The fundamentals','How the pieces fit together','Common misconceptions']],
+  ['How It Works','A step-by-step look at {T}.',['Start with the basics','Apply the core idea','Review and improve']],
+  ['Benefits','What you gain by getting {T} right.',['Better results','Less wasted effort','More confident decisions']],
+  ['Challenges','Obstacles to expect with {T}.',['Limited time or budget','Resistance to change','Gaps in knowledge']],
+  ['Examples','Real situations where {T} makes a difference.',['An everyday example','A professional example','A surprising example']],
+  ['Next Steps','How to move forward with {T}.',['Pick one area to start','Set a simple goal','Review progress regularly']]]}};
+const EXTRA=[['Pricing','How pricing works for {T}.',['Simple, transparent tiers','Value matched to each customer','Discounts for annual plans']],
+ ['Competition','How {T} compares with the alternatives.',['Key competitors','Where {T} stands out','Gaps we can own']],
+ ['Roadmap','Where {T} is heading next.',['Now: core improvements','Next: new capabilities','Later: expansion']],
+ ['Timeline','Key milestones for {T}.',['How it started','Where it stands today','What comes next']],
+ ['Case Study','{T} in a real-world situation.',['The challenge','The approach','The results']],
+ ['FAQ','Common questions about {T}.',['What is the first step?','How long does it take?','Where can I learn more?']],
+ ['Resources','Where to go deeper on {T}.',['Recommended reading','Useful tools','Communities and experts']],
+ ['Summary','Key takeaways on {T}.',['Remember the core idea','Focus on what matters most','Keep learning and iterating']]];
+const genreOf=l=>Object.keys(GENRES).find(k=>GENRES[k].k.test(l))||'generic';
+const fillT=(s,T)=>cap(s.replace(/\{T\}/g,T));
+function templateSecs(g,topic,n){const pool=[...GENRES[g].s];for(const s of GENRES.generic.s.concat(EXTRA))if(!pool.some(p=>p[0]===s[0]))pool.push(s);
+ return pool.slice(0,n??GENRES[g].s.length).map(([t,p,b])=>({t:fillT(t,topic),p:fillT(p,topic),b:b.map(x=>fillT(x,topic))}))}
+function topicSec(topic){const tl=topic.toLowerCase(),T=D.P?.name||topic;
+ for(const s of Object.values(GENRES).flatMap(g=>g.s).concat(EXTRA))if(s[0].toLowerCase()===tl||(tl.length>3&&s[0].toLowerCase().includes(tl)))return{t:s[0],p:fillT(s[1],T),b:s[2].map(x=>fillT(x,T))};
+ return{t:toTitle(topic),p:`A closer look at ${topic} and what it means for ${T}.`,b:[`What ${topic} involves`,`Why ${topic} matters`,`How we approach ${topic}`,`Next steps for ${topic}`]}}
+function topicOf(msg){let m=msg.match(/["“]([^"”]+)["”]/);if(m)return m[1].trim();let s=msg.replace(/\s+/g,' ').trim();
+ m=s.match(/\b(?:about|on|regarding|covering|titled|called|explaining|for)\s+(.+)/i);
+ if(m)s=m[1];else s=s.replace(/^(please\s+)?(can you\s+)?(make|create|build|design|generate|write|draft|give me|i need|prepare)\s+(me\s+)?/i,'').replace(/\b(\d+\s*-?\s*)?(slides?|slideshow|deck|presentation|document|doc)\b/gi,' ');
+ s=s.replace(/[,;]?\s*\b(with|using|in)\s+(a|an|the)?\s*\w+(\s+\w+)?\s+(theme|style|look|colou?rs?|font)\b.*$/i,'').replace(/[,;(]\s*(dark|light|minimal|modern|corporate|elegant|playful|neon|ocean|nature|sunset|doc|document)\b.*$/i,'')
+  .replace(/\b\d+\s*-?\s*(slides?|pages?|sections?)\b/gi,'').replace(/^(a|an|the|my|our)\s+/i,'').replace(/\s+(theme|style)$/i,'').replace(/[.!?\s]+$/,'').trim();
+ return s||'Your Topic'}
+function parseOutline(text){let title='';const secs=[];let cur=null;
+ for(const raw of text.split(/\r?\n/)){const l=raw.trim();if(!l)continue;const bm=l.match(/^([-*•‣◦]|\d+[.)])\s+(.*)/),hm=l.match(/^(#{1,6})\s+(.*)/);
+  if(hm){if(hm[1].length===1&&!title&&!secs.length){title=hm[2];continue}cur={t:hm[2],p:'',b:[]};secs.push(cur)}
+  else if(bm){if(!cur){cur={t:title||'Overview',p:'',b:[]};secs.push(cur)}cur.b.push(bm[2])}
+  else if(!title&&!secs.length)title=l;
+  else if(l.length<60&&!/[.!?]$/.test(l)){cur={t:l.replace(/:$/,''),p:'',b:[]};secs.push(cur)}
+  else{if(!cur){cur={t:'Overview',p:'',b:[]};secs.push(cur)}cur.p+=(cur.p?' ':'')+l}}
+ return{title,secs}}
+
+/* ================= Local LLM backends ================= */
+const CFG=Object.assign({mode:'builtin',engine:'./engine/esm/',url:'http://localhost:11434',model:'qwen2.5:1.5b',ctx:2048,gpu:false},(()=>{try{return JSON.parse(localStorage.getItem('df-ai')||'{}')}catch(e){return{}}})());
+const saveCfg=()=>{try{localStorage.setItem('df-ai',JSON.stringify(CFG))}catch(e){}};
+const useLLM=()=>CFG.mode!=='builtin';
+const KV={db:null,async open(){return this.db||(this.db=await new Promise((res,rej)=>{const r=indexedDB.open('docforge-ai',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+ async get(k){try{const db=await this.open();return await new Promise(r=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch(e){return null}},
+ async set(k,v){try{(await this.open()).transaction('kv','readwrite').objectStore('kv').put(v,k)}catch(e){}}};
+const G={w:null,loading:null,file:null,picked:null,name:''};
+const engName=()=>CFG.mode==='gguf'?(G.name||'local model').replace(/\.gguf$/i,''):CFG.mode==='ollama'?CFG.model:'Built-in';
+async function pickModel(){let f=null;
+ if(window.showOpenFilePicker){try{const[h]=await showOpenFilePicker({types:[{description:'GGUF model',accept:{'application/octet-stream':['.gguf']}}]});await KV.set('model',h);f=await h.getFile()}catch(e){if(e.name==='AbortError')return}}
+ if(!f)f=await new Promise(r=>{const i=document.createElement('input');i.type='file';i.accept='.gguf';i.onchange=()=>r(i.files[0]||null);i.click()});
+ if(!f)return;await unload();G.picked=f;G.name=f.name;await KV.set('modelName',f.name);ui();status(`Selected ${f.name} (${(f.size/1e9).toFixed(2)} GB). It loads on first use, or click Load now.`)}
+async function modelFile(){if(G.picked)return G.picked;const h=await KV.get('model');
+ if(h&&h.getFile){let p=await h.queryPermission?.({mode:'read'});if(p!=='granted')p=await h.requestPermission?.({mode:'read'}).catch(()=>'denied');if(p==='granted'){G.picked=await h.getFile();G.name=G.picked.name;return G.picked}}
+ throw new Error('Select your .gguf model file first (Engine ▸ Select model file).')}
+async function unload(){try{await G.w?.exit?.()}catch(e){}G.w=null;G.loading=null}
+const CDN='https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/';
+async function ggufEnsure(){if(G.w)return G.w;if(G.loading)return G.loading;
+ G.loading=(async()=>{const file=await modelFile();
+  const fromFile=location.protocol==='file:',custom=/^https?:\/\//i.test(CFG.engine);
+  const tries=custom?[CFG.engine.replace(/\/?$/,'/')]:fromFile?[CDN]:[new URL(CFG.engine.replace(/\/?$/,'/'),location.href).href,CDN];
+  let mod=null,base='';
+  for(const b of tries){try{mod=await import(b+'index.js');base=b;break}catch(e){console.warn('Engine not at',b,e)}}
+  if(!mod)throw new Error(fromFile?'Couldn’t download the AI engine. Check your internet connection and try again.':`Engine not found at ${CFG.engine}, and the online copy couldn’t be reached.`);
+  let paths={default:base+'wasm/wllama.wasm'};
+  if(base===CDN){try{const c=(await import(CDN+'wasm-from-cdn.js')).default;if(c)paths=c}catch(e){}}
+  const where=base===CDN?' (engine from jsDelivr, model from your disk)':'',t0=Date.now();
+  const tick=()=>{const s=Math.round((Date.now()-t0)/1000);status(`Loading ${file.name}${where}… ${s} s`+(s>=120?`\nThis is taking unusually long. Press Ctrl+Shift+J and look for red errors in the Console.${fromFile?' Pages opened by double-click often can’t run the engine; use the web address (GitHub Pages) instead.':''}`:''),s>=120?'err':'load')};
+  tick();const wd=setInterval(tick,3000);
+  try{const w=new mod.Wllama(paths,mod.LoggerWithoutDebug?{logger:mod.LoggerWithoutDebug}:{});
+   await w.loadModel([file],{n_ctx:+CFG.ctx,n_gpu_layers:CFG.gpu?999:0});
+   G.w=w;clearInterval(wd);status(`✓ ${file.name} ready (${Math.round((Date.now()-t0)/1000)} s)`,'ok');ui();return w}
+  finally{clearInterval(wd)}})();
+ try{return await G.loading}catch(e){G.loading=null;status('⚠ '+(e.message||e),'err');throw e}}
+async function ggufGen(messages,o){const w=await ggufEnsure(),req={messages,max_tokens:o.max_tokens||900,temperature:.6,top_k:40,top_p:.9};
+ try{const it=await w.createChatCompletion({...req,stream:true});
+  if(it&&it[Symbol.asyncIterator]){let s='';for await(const ch of it){s+=ch?.choices?.[0]?.delta?.content||'';o.onToken?.(s)}return s}
+  return it?.choices?.[0]?.message?.content||''}
+ catch(e){const r=await w.createChatCompletion(req);return r?.choices?.[0]?.message?.content||''}}
+async function ollamaGen(messages,o){let r;
+ try{r=await fetch(CFG.url.replace(/\/$/,'')+'/api/chat',{method:'POST',body:JSON.stringify({model:CFG.model,messages,stream:true,options:{temperature:.6,num_ctx:+CFG.ctx,num_predict:o.max_tokens||900}})})}
+ catch(e){throw new Error('Can’t reach Ollama at '+CFG.url+'. Is it running? If so, set OLLAMA_ORIGINS=* and restart it.')}
+ if(!r.ok)throw new Error(`Ollama error ${r.status}${r.status===404?` (run: ollama pull ${CFG.model})`:''}`);
+ const rd=r.body.getReader(),dec=new TextDecoder();let buf='',s='';
+ for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+  while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(line)try{s+=JSON.parse(line).message?.content||'';o.onToken?.(s)}catch(_){}}}
+ return s}
+async function generate(messages,o={}){if(CFG.mode==='gguf')return ggufGen(messages,o);if(CFG.mode==='ollama')return ollamaGen(messages,o);throw new Error('No model engine selected')}
+
+/* ---------- prompting: simple line format that small models follow reliably ---------- */
+const SYS=kind=>`You are DocForge, an expert writer of ${kind==='doc'?'documents':'presentation slides'}. Write clear, specific, accurate content. Reply ONLY in this exact format with no other commentary:
+TITLE: <short title>
+SUBTITLE: <one short line>
+## <section title>
+TEXT: <${kind==='doc'?'2-4 sentences':'1-2 short sentences'}>
+- <point, max 12 words>
+- <point, max 12 words>
+- <point, max 12 words>
+Repeat the ## block for every section.`;
+function parseLLM(txt){let title='',sub='',cur=null;const secs=[],clean=s=>s.replace(/\*\*|__|`/g,'').replace(/^["']|["']$/g,'').trim();
+ for(const raw of String(txt).split(/\r?\n/)){const l=raw.trim();if(!l)continue;let m;
+  if(m=l.match(/^\**title\**\s*:\s*(.+)/i)){title=clean(m[1]);continue}
+  if(m=l.match(/^\**subtitle\**\s*:\s*(.+)/i)){sub=clean(m[1]);continue}
+  if(m=l.match(/^(?:#{1,4}\s*|(?:slide|section)\s*\d+\s*[:.\-–]\s*)(.+)/i)){const t=clean(m[1]).replace(/^(?:slide|section)\s*\d+\s*[:.\-–]\s*/i,'');if(!title&&/^#\s/.test(l)){title=t;continue}cur={t,p:'',b:[]};secs.push(cur);continue}
+  if(m=l.match(/^\**(?:text|summary|description)\**\s*:\s*(.+)/i)){if(cur)cur.p+=(cur.p?' ':'')+clean(m[1]);continue}
+  if(m=l.match(/^(?:[-*•]|\d+[.)])\s+(.+)/)){if(!cur){cur={t:'Overview',p:'',b:[]};secs.push(cur)}cur.b.push(clean(m[1]));continue}
+  if(cur&&!/^(here|sure|okay|certainly)\b/i.test(l))cur.p+=(cur.p?' ':'')+clean(l)}
+ secs.forEach(s=>{s.b=s.b.filter(Boolean).slice(0,6);if(s.p.length>500)s.p=s.p.slice(0,500)});
+ return{title,sub,secs:secs.filter(s=>s.t&&(s.p||s.b.length))}}
+async function llmOutline(req,kind,n){const m=bot(`🧠 Writing with ${engName()}…`),t0=Date.now(),sec=()=>Math.round((Date.now()-t0)/1000);
+ try{const out=await generate([{role:'system',content:SYS(kind)},{role:'user',content:`Write ${n} section${n>1?'s':''} for ${kind==='doc'?'a document':'a slide deck'}.\nRequest: ${req}`}],
+   {max_tokens:Math.min(3000,200+n*(kind==='doc'?190:120)),onToken:s=>{m.textContent=`🧠 Writing with ${engName()}… ${sec()} s · ${s.length} characters`}});
+  const o=parseLLM(out);if(!o.secs.length)throw new Error('The model’s reply had no usable sections.');m.textContent=`🧠 ${engName()} wrote ${o.secs.length} sections in ${sec()} s.`;return o}
+ catch(e){m.textContent='⚠ '+(e.message||e)+' Used the built-in engine instead.';return null}}
+async function chatAnswer(v){const m=bot('…');
+ try{const out=await generate([{role:'system',content:'You are the assistant inside DocForge, an offline slides and docs designer. Answer briefly (under 120 words). If the user wants a deck or document, suggest phrasing like “make a deck about …”.'},{role:'user',content:v}],{max_tokens:300,onToken:s=>{m.textContent=s}});m.textContent=out.trim()||'(no answer)'}
+ catch(e){m.textContent='⚠ '+(e.message||e)}}
+
+/* ================= Create ================= */
+async function create(v){let text=v.trim(),cmd=text;const lines=text.split('\n').filter(x=>x.trim()),multi=lines.length>=3;
+ if(multi){if(/\b(make|create|turn|convert|build|design|generate|write|into|from)\b/i.test(lines[0])&&lines[0].length<140){cmd=lines[0];text=lines.slice(1).join('\n')}else cmd=''}
+ const l=cmd.toLowerCase(),kind=DOCW.test(l)&&!DECKW.test(l)?'doc':'slides',tk=themeFrom(l)||(kind==='doc'?'corporate':'modern'),
+  nm=l.match(/(\d+)\s*-?\s*(?:slides?|pages?|sections?|parts?)/),n=nm?Math.max(1,Math.min(30,+nm[1])):null,g=genreOf(l);
+ let title,sub='',secs;
+ if(multi){const o=parseOutline(text);title=o.title||'Untitled';secs=o.secs}
+ else{const topic=topicOf(v);title=toTitle(topic);const total=n||8,count=kind==='slides'?Math.max(1,total-2-(total>=7?1:0)):(n||GENRES[g].s.length);
+  if(useLLM()){const o=await llmOutline(v,kind,count);if(o){title=o.title||title;sub=o.sub||'';secs=o.secs.slice(0,count)}}
+  if(!secs){secs=templateSecs(g,topic,count);sub=GENRES[g].sub+(kind==='doc'?' · '+new Date().toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):'')}}
+ if(!secs.length)secs=[{t:'Overview',p:'',b:['Add your first point']}];
+ const p=D.newProject(kind,title,tk);
+ if(kind==='slides')p.slides=D.buildDeck(title,sub,D.normSecs(secs),p.theme,0,n?n>=7:secs.length>=4);else p.blocks=D.buildDoc(title,sub,secs);
+ D.addProject(p);
+ bot(`✅ Created “${title}”: ${kind==='slides'?p.slides.length+' slides':secs.length+' sections'}, ${p.theme.name} theme.${useLLM()?'':' (Template text. Pick a local model under 🧠 Engine for written content.)'}\nTry: “make it dark”, “add a slide about pricing”, “redesign”, or Export ▸ ${kind==='slides'?'.pptx':'.docx'}.`)}
+
+/* ================= Edits ================= */
+async function addSections(topic,cnt,l){const P=D.P,S=P.type==='slides',t=P.theme;
+ if(S){const sp=k=>{P.slides.splice(D.cs+1,0,D.makeSlide(k));D.cs=D.cs+1;D.sel=null;D.commit();return`Added a${k==='agenda'?'n':''} ${k} slide.`};
+  if(/\bagenda\b/.test(l))return sp('agenda');if(/\b(thank|closing|ending|final)\b/.test(l))return sp('closing');if(/\btitle slide\b/.test(l))return sp('title');if(/\b(blank|empty)\b/.test(l))return sp('blank')}
+ topic=topic||'New Section';let secs=null;
+ if(useLLM()){const o=await llmOutline(`${topic} (part of “${P.name}”)`,P.type,cnt);if(o)secs=o.secs.slice(0,cnt)}
+ if(!secs)secs=cnt>1?templateSecs(genreOf(topic.toLowerCase()),topic,cnt):[topicSec(topic)];
+ if(S){const force=/\bquote\b/.test(l)?'quote':/\b(two[- ]col\w*|comparison|compare|versus|vs)\b/.test(l)?'twocol':/\b(cards?|steps?)\b/.test(l)?'cards':/\bsplit\b/.test(l)?'split':null;
+  const news=D.normSecs(secs).map((s,i)=>{const L=force||D.pickLayout(s,P.slides.length+i,P.v||0);if(L==='quote'&&!s.p)s.p=s.b.join('. ');if(L==='cards'){s.b=s.b.slice(0,3);while(s.b.length<3)s.b.push('Add a point')}return D.LAY[L](s,t)});
+  P.slides.splice(D.cs+1,0,...news);D.cs=D.cs+1;D.sel=null;D.commit();return`Added ${news.length} slide${news.length>1?'s':''} about “${topic}”.`}
+ P.blocks.push(...D.secsToBlocks(secs));D.commit();return`Added ${secs.length} section${secs.length>1?'s':''} about “${topic}”.`}
+async function rewrite(v,l){const P=D.P;if(P.type!=='slides')return'Rewriting works on slides. In docs, edit the text directly or say “add a section about …”.';
+ const sl=P.slides[D.cs],s=D.extractSecs({type:'slides',slides:[{els:[]},sl]}).secs[0];if(!s)return'This slide has no text to rewrite.';let ns=null;
+ if(useLLM()){const m=bot(`🧠 Rewriting slide ${D.cs+1}…`);
+  try{const out=await generate([{role:'system',content:SYS('slides')},{role:'user',content:`Rewrite this slide. Instruction: ${v}\nKeep the same topic. Output exactly 1 section.\n## ${s.t}\nTEXT: ${s.p}\n${s.b.map(b=>'- '+b).join('\n')}`}],{max_tokens:380});
+   ns=parseLLM(out).secs[0];m.textContent=ns?'🧠 Done.':'⚠ The reply couldn’t be used.'}catch(e){m.textContent='⚠ '+(e.message||e)}}
+ if(!ns&&/\b(shorten|condense|simplify|summari[sz]e|shorter|trim)\b/.test(l))ns={t:s.t,p:(s.p.match(/^[^.!?]+[.!?]/)||[s.p])[0],b:s.b.slice(0,3).map(b=>b.split(/[,;—–]/)[0].trim())};
+ if(!ns)return useLLM()?'':'Rewriting needs a local model (🧠 Engine below). The built-in engine can still “shorten this slide”.';
+ const i=D.cs,imgs=sl.els.filter(e=>e.k==='img'),n2=D.normSecs([ns])[0];P.slides[i]=D.LAY[D.pickLayout(n2,i,P.v||0)](n2,P.theme);P.slides[i].els.push(...imgs);D.sel=null;D.commit();return`Rewrote slide ${i+1}.`}
+function convert(to){const P=D.P,o=D.extractSecs(P),np=D.newProject(to,`${P.name} (${to==='slides'?'slides':'doc'})`,P.theme.key);np.theme={...P.theme};
+ if(to==='slides')np.slides=D.buildDeck(o.title,o.sub,D.normSecs(o.secs),np.theme);else np.blocks=D.buildDoc(o.title,o.sub,o.secs);D.addProject(np)}
+function slideNumbers(on){const P=D.P;P.slides.forEach((s,i)=>{s.els=s.els.filter(e=>e.tag!=='num');if(on&&i>0)s.els.push(D.T_(String(i+1),860,500,60,24,{sz:12,c:'@muted',al:'r',tag:'num'}))});D.commit()}
+function scaleText(f,titles){const P=D.P;if(P.type==='doc'){P.fs=Math.max(.7,Math.min(1.6,(P.fs||1)*f));D.commit();return}
+ P.slides.forEach(s=>s.els.forEach(e=>{if((e.k==='text'||e.text)&&(!titles||e.f==='head'))e.sz=Math.max(8,Math.round((e.sz||20)*f))}));D.commit()}
+async function edit(v,l){const P=D.P,S=P.type==='slides';let m;
+ if(/^undo\b/.test(l)){document.getElementById('bUndo').click();return'Undone.'}
+ if(/^redo\b/.test(l)){document.getElementById('bRedo').click();return'Redone.'}
+ if(m=v.match(/\brename\b.*?\bto\s+["“]?(.+?)["”]?\s*$/i)){P.name=m[1];D.commit();D.renderAll();return`Renamed to “${m[1]}”.`}
+ if(/\b(convert|turn|change|transform)\b.*\b(into|to)\b/.test(l)&&(DECKW.test(l)||DOCW.test(l))){const to=DECKW.test(l)?'slides':'doc';if(to===P.type)return`It’s already a ${to==='slides'?'deck':'document'}.`;convert(to);return`Converted into a new ${to==='slides'?'slide deck':'document'} (the original is kept).`}
+ if(S&&/\b(present|slideshow|play)\b/.test(l)){D.present();return'Presenting. Use ← → to move, Esc to exit.'}
+ if(/\b(export|download|save as)\b/.test(l)){const id=/pdf/.test(l)?'pdf':/png|image/.test(l)?'png':/html/.test(l)?'html':/markdown|\bmd\b/.test(l)?'md':S?'pptx':'docx';
+  if(!D.exportAs)return'Exporting needs docforge-io.js (Part 2).';return await D.exportAs(id)?`Exporting ${id.toUpperCase()}…`:`${id.toUpperCase()} isn’t available for this project type.`}
+ if(S&&/\b(redesign|re-?layout|shuffle|new design|different layout|remix)\b/.test(l)){D.redesign();return'Re-laid out every slide with a fresh design (Ctrl+Z to undo).'}
+ if(/\b(rewrite|improve|polish|expand|shorten|simplify|rephrase|reword|summari[sz]e|condense|trim)\b/.test(l)&&!/\b(add|new)\b/.test(l))return rewrite(v,l);
+ if(/\bslide numbers?\b/.test(l)&&S){const on=!/\b(remove|delete|hide|no)\b/.test(l);slideNumbers(on);return on?'Added slide numbers.':'Removed slide numbers.'}
+ const c=colorsIn(l)[0];
+ if(c){const verb=/^(please\s+)?(make|turn|change|set|paint|switch|color|colour)\b/.test(l)&&!DECKW.test(l)&&!DOCW.test(l)&&l.split(/\s+/).length<=7;
+  const role=/\b(background|bg)\b/.test(l)?'bg':/\b(secondary|second accent|accent ?2)\b/.test(l)?'accent2':/\b(text|font|title) colou?r\b/.test(l)?'fg'
+   :/\b(accent|primary|highlight|main colou?r|brand colou?r|colou?r|theme)\b/.test(l)?'accent':verb?(/white/.test(c.name)?'bg':/black/.test(c.name)?null:'accent'):null;
+  const e=S&&D.sel&&P.slides[D.cs].els.find(x=>x.id===D.sel);
+  if(e&&/\b(this|selected)\b/.test(l)&&role!=='bg'){if(e.k==='shape'&&!/\btext\b/.test(l))e.fill=c.hex;else e.c=c.hex;D.commit();return`Changed the selected element to ${c.name}.`}
+  if(role){D.setThemeColor(role,c.hex);return`Set ${({bg:'background',accent2:'secondary accent',fg:'text color',accent:'accent color'})[role]} to ${c.name}.`}}
+ const f=fontFrom(l);
+ if(f&&/\b(font|typeface|type|heading|body|serif|sans|mono)\b/.test(l)){if(/\b(heading|title)s?\b/.test(l))P.theme.head=f;else if(/\bbody\b/.test(l))P.theme.font=f;else P.theme.head=P.theme.font=f;D.commit();return`Font set to ${f}.`}
+ const th=themeFrom(l);
+ if(th&&!/\b(add|insert|about|on)\b/.test(l)){D.applyTheme(th);return`Applied the ${THEMES[th].name} theme.`}
+ if(/\b(add|insert|append|create|new)\b.*?\b(slides?|sections?|pages?|chapters?|parts?)\b/.test(l)){
+  const tm=v.match(/\b(?:about|on|for|called|titled|named|regarding)\s+["“]?(.+?)["”]?\s*$/i)||v.match(/:\s*(.+)$/),nm=l.match(/\b(\d+|one|two|three|four|five|six)\s+(?:more\s+|new\s+)?(?:slides|sections|pages)/);
+  return addSections(tm?tm[1].replace(/[.!]+$/,''):'',nm?Math.min(10,+nm[1]||WORDN[nm[1]]):1,l)}
+ if(/\b(delete|remove)\b/.test(l)){
+  if(S){if(D.sel&&/\b(this|selected|element|shape|text|image)\b/.test(l)&&!/\bslide\b/.test(l)){D.delEl();return'Deleted.'}
+   m=l.match(/slide\s*(\d+)/);const i=m?+m[1]-1:/\blast\b/.test(l)?P.slides.length-1:D.cs;if(!P.slides[i])return`There’s no slide ${i+1}.`;D.delSlide(i);return`Deleted slide ${i+1}.`}
+  m=l.match(/section\s*(\d+)/);const hs=P.blocks.map((b,i)=>b.t==='h1'?i:-1).filter(i=>i>=0),k=m?+m[1]-1:/\blast\b/.test(l)?hs.length-1:-1;
+  if(k<0||hs[k]==null)return'Say which section, e.g. “delete section 2” or “remove the last section”.';P.blocks.splice(hs[k],(hs[k+1]??P.blocks.length)-hs[k]);D.commit();return`Deleted section ${k+1}.`}
+ if(S&&(m=l.match(/\bmove slide (\d+) to (?:position |slide )?(\d+)/))){D.moveSlide(+m[1]-1,+m[2]-1);return`Moved slide ${m[1]} to position ${m[2]}.`}
+ if(S&&/\b(duplicate|copy) (this |the )?slide\b|^duplicate\b/.test(l)){D.dupSlide();return`Duplicated slide ${D.cs}.`}
+ if(S&&(m=l.match(/\b(?:go to|show|open) slide (\d+)/))){D.goSlide(Math.max(0,Math.min(P.slides.length-1,+m[1]-1)));return''}
+ if(/\b(bigger|larger|increase|enlarge)\b/.test(l)&&/\b(text|font|titles?|headings?|everything|words)\b/.test(l)){scaleText(1.12,/\b(titles?|headings?)\b/.test(l));return'Text is bigger.'}
+ if(/\b(smaller|decrease|reduce|shrink)\b/.test(l)&&/\b(text|font|titles?|headings?|everything|words)\b/.test(l)){scaleText(.9,/\b(titles?|headings?)\b/.test(l));return'Text is smaller.'}
+ if(S&&/\b(add|insert|put|place)\b/.test(l)){
+  if(/\b(image|picture|photo|logo)\b/.test(l)){document.getElementById('imgFile').click();return'Choose an image to add.'}
+  const k=shapeKey(l);if(k&&!/\b(png|transparent|export)\b/.test(l)){D.addShapeEl(k,c?c.hex:'@accent');return'Added a shape to slide '+(D.cs+1)+'.'}
+  if(/\b(text|text ?box|title|heading|caption)\b/.test(l)){const tm=v.match(/["“](.+?)["”]/);D.addTextEl(tm?tm[1]:'New text');return'Added a text box. Double-click it to edit.'}}
+ return null}
+
+/* ================= Router ================= */
+const HELP=`Here’s what I can do:
+• Create: “8-slide pitch deck for a coffee subscription startup, dark”
+• Docs: “Write a project plan document for a community garden”
+• Paste notes or an outline (3+ lines) and I’ll design it
+• Edit: “make it yellow”, “make it elegant”, “background navy”, “font serif”, “add a slide about pricing”, “add 2 slides about risks”, “delete slide 3”, “move slide 2 to 5”, “duplicate slide”, “redesign”, “bigger text”, “add slide numbers”, “convert to doc”, “rename to Q3 Review”
+• With a local model: “rewrite this slide to be more persuasive”, or ask me anything
+• Shapes: “gold badge that says NEW with shadow” opens Shape Studio
+• Export: “export pptx”, “export pdf”`;
+async function handle(v){const l=v.toLowerCase().trim();
+ if(/^(help|\?|what can you do|commands)\b/.test(l))return bot(HELP);
+ if(v.trim().split('\n').filter(x=>x.trim()).length>=3)return create(v);
+ if(D.P){const r=await edit(v,l);if(r!=null){if(r)bot(r);return}
+  if(/^(please\s+)?(make|turn|change|set)\s+(it|this|everything|the (deck|doc|slides?|document))\b/.test(l)&&!DECKW.test(l.replace(/^.*?\b(it|this|everything)\b/,''))){
+   if(useLLM())return chatAnswer(v);return bot('I didn’t recognize that edit, so nothing changed. Try a theme (“make it elegant”), a color (“make it yellow”), or type “help”.')}}
+ const creating=/\b(create|make|build|design|generate|write|draft|prepare|new|need|give me|turn)\b/.test(l);
+ if((DECKW.test(l)||DOCW.test(l))&&(creating||l.split(/\s+/).length>2))return create(v);
+ if((shapeKey(l)||/\b(png|icon|transparent|sticker)\b/.test(l))&&D.shapes){D.shapes.open(v);return bot('Opened Shape Studio. Tweak it, then download a transparent PNG, copy it, or add it to your slide.')}
+ if(creating&&l.split(/\s+/).length>=3)return create(v);
+ if(useLLM())return chatAnswer(v);
+ bot('I’m not sure what to do with that.\n\n'+HELP)}
+
+/* ================= Engine panel UI ================= */
+const css=document.createElement('style');css.textContent=`#ai-box{padding:6px 10px 10px;border-top:1px solid var(--line);font-size:12px}#ai-box summary{cursor:pointer;color:var(--mut);padding:2px 0}
+#ai-box .row{margin-top:6px}#ai-box .row>label{width:58px}#ai-stat{margin-top:6px;color:var(--mut);white-space:pre-wrap}#ai-stat.ok{color:#34d399}#ai-stat.err{color:#f87171}#ai-stat.load{color:#fbbf24}
+.ai-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#666;margin-left:4px;vertical-align:middle}.ai-dot.ok{background:#34d399}.ai-dot.load{background:#fbbf24}.ai-dot.err{background:#f87171}`;
+document.head.appendChild(css);
+const slot=document.getElementById('aiSlot');
+slot.innerHTML=`<details id="ai-box"><summary>🧠 Engine: <b id="ai-eng"></b><span class="ai-dot" id="ai-dot"></span></summary>
+ <div class="row"><select id="ai-mode" style="flex:1"><option value="builtin">Built-in (instant, no model)</option><option value="gguf">Local model file (.gguf, runs in this tab)</option><option value="ollama">Ollama app (localhost)</option></select></div>
+ <div id="ai-gguf"><div class="row"><button id="ai-pick" class="pri">📂 Select model file…</button><button id="ai-load">Load now</button></div><div class="row mut" id="ai-file"></div>
+  <div class="row"><label>Engine</label><input id="ai-engine" style="flex:1" title="Folder (or https URL) containing wllama's index.js and wasm/wllama.wasm"></div>
+  <div class="row"><label class="ck" style="width:auto;display:flex;gap:4px;align-items:center"><input type="checkbox" id="ai-gpu"> Use GPU if available (off = CPU only)</label></div></div>
+ <div id="ai-oll"><div class="row"><input id="ai-url" style="flex:1"><input id="ai-model" style="width:118px"></div><div class="row"><button id="ai-test">Test connection</button></div></div>
+ <div class="row" id="ai-ctxrow"><label>Context</label><select id="ai-ctx"><option>2048</option><option>4096</option><option>8192</option></select><span class="mut">tokens (lower = less RAM)</span></div>
+ <div id="ai-stat"></div><div class="mut" style="margin-top:6px">For 8 GB RAM: Qwen2.5-1.5B-Instruct Q4_K_M (best) or 0.5B (fastest).</div></details>`;
+const $a=id=>document.getElementById('ai-'+id);
+function status(t,cls=''){const s=$a('stat');s.textContent=t;s.className=cls;$a('dot').className='ai-dot '+cls}
+function ui(){$a('mode').value=CFG.mode;$a('eng').textContent=engName();$a('gguf').hidden=CFG.mode!=='gguf';$a('oll').hidden=CFG.mode!=='ollama';$a('ctxrow').hidden=CFG.mode==='builtin';
+ $a('engine').value=CFG.engine;$a('gpu').checked=!!CFG.gpu;$a('url').value=CFG.url;$a('model').value=CFG.model;$a('ctx').value=String(CFG.ctx);
+ $a('file').textContent=G.name?`Model: ${G.name}${G.w?' · loaded':''}`:'No model selected yet.'}
+$a('mode').onchange=e=>{CFG.mode=e.target.value;saveCfg();ui();
+ const ff=location.protocol==='file:';
+ status(CFG.mode==='builtin'?'Built-in engine: instant template writing and full design and editing.':CFG.mode==='gguf'?'Select your .gguf file. It stays on your disk.'+(ff?' Note: pages opened by double-click often can’t run the engine. Use the web address (GitHub Pages) or the start script.':''):'Make sure the Ollama app is running, then Test connection.',CFG.mode==='gguf'&&ff?'err':'')};
+$a('pick').onclick=pickModel;
+$a('load').onclick=()=>ggufEnsure().then(ui).catch(()=>{});
+$a('engine').onchange=e=>{CFG.engine=e.target.value.trim()||'./engine/esm/';saveCfg();unload()};
+$a('gpu').onchange=e=>{CFG.gpu=e.target.checked;saveCfg();unload();status('Setting saved. The model reloads on next use.')};
+$a('ctx').onchange=e=>{CFG.ctx=+e.target.value;saveCfg();unload()};
+$a('url').onchange=e=>{CFG.url=e.target.value.trim();saveCfg()};
+$a('model').onchange=e=>{CFG.model=e.target.value.trim();saveCfg();ui()};
+$a('test').onclick=async()=>{status('Testing…','load');try{const r=await fetch(CFG.url.replace(/\/$/,'')+'/api/tags'),j=await r.json(),names=(j.models||[]).map(m=>m.name);
+ status(names.length?`✓ Connected. Installed: ${names.join(', ')}${names.some(n=>n.startsWith(CFG.model))?'':`\n“${CFG.model}” not found: run  ollama pull ${CFG.model}`}`:`✓ Connected, but no models yet. Run: ollama pull ${CFG.model}`,'ok')}
+ catch(e){status('⚠ Can’t reach Ollama. Start it, and if it’s running set OLLAMA_ORIGINS=* then restart it.','err')}};
+(async()=>{const nm=await KV.get('modelName');if(nm)G.name=nm;ui();if(CFG.mode==='gguf'&&nm)status(`Remembered model: ${nm}. It loads on first use (you may be asked to allow file access).`)})();
+
+/* ================= Register ================= */
+D.ai={handle,generate,create,edit,parseLLM,templateSecs,topicOf,get config(){return CFG}};
+bot('🧠 AI module ready. Describe a deck or doc, paste notes, or type “help”. Open 🧠 Engine below to use a local model file.');
+})();
