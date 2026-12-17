@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DocForge Local</title>
+<style>
+:root{--ui:#0e1014;--panel:#161920;--panel2:#1e222b;--line:#2a2f3a;--txt:#e6e8ee;--mut:#8f98a8;--pri:#7c83ff;--bad:#f87171}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--ui);color:var(--txt);font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--pri)}button.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+button.on{background:#2d3366;border-color:var(--pri)}button.danger:hover{border-color:var(--bad);color:var(--bad)}
+input,select,textarea{font:inherit;color:var(--txt);background:var(--ui);border:1px solid var(--line);border-radius:7px;padding:5px 7px;min-width:0}
+input[type=color]{width:30px;height:24px;padding:1px;cursor:pointer}
+.mut{color:var(--mut)}.sp{flex:1}
+#app{display:grid;grid-template-rows:46px 1fr;height:100%}
+header{display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{font-weight:800;margin-right:6px}.logo span{font-size:10px;background:var(--pri);color:#fff;border-radius:4px;padding:1px 5px;margin-left:4px}
+#pname{width:220px}#saved{color:var(--mut);font-size:11px;min-width:90px}
+.dd{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 6px);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px;display:none;flex-direction:column;gap:3px;width:310px;z-index:50;box-shadow:0 12px 40px #0009}
+.menu.open{display:flex}.menu button{text-align:left;border-color:transparent;background:none}.menu button:hover{background:var(--panel2)}
+.menu .hint{font-size:11px;color:var(--mut);padding:6px;border-top:1px solid var(--line);white-space:normal}
+main{display:grid;grid-template-columns:210px minmax(0,1fr) 330px;min-height:0}
+#side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#side .top{padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px}#search{grid-column:1/-1}
+#plist{flex:1;overflow:auto;padding:0 6px 8px}
+.pi{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:8px;cursor:pointer}
+.pi:hover{background:var(--panel2)}.pi.on{background:#242a4a;box-shadow:inset 0 0 0 1px var(--pri)}
+.pi .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pi small{display:block;color:var(--mut);font-size:11px}.pi .act{display:none;gap:2px}.pi:hover .act{display:flex}
+.pi .act button{padding:1px 5px;font-size:11px}
+.foot{padding:8px 10px;font-size:11px;color:var(--mut);border-top:1px solid var(--line);display:grid;gap:3px}
+#center{display:flex;flex-direction:column;min-width:0;min-height:0;background:#0b0d11}
+#tb{display:flex;gap:6px;padding:7px 8px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap;align-items:center;min-height:44px}
+.sepv{width:1px;height:20px;background:var(--line)}
+#wrap{flex:1;display:flex;min-height:0;position:relative}
+#thumbs{width:165px;overflow:auto;padding:10px 8px;border-right:1px solid var(--line);background:var(--panel);flex-shrink:0}
+.th{position:relative;margin:0 0 10px 18px;cursor:pointer}.th>span{position:absolute;left:-18px;top:2px;font-size:11px;color:var(--mut)}
+.thi{position:relative;width:125px;height:70px;overflow:hidden;border-radius:4px;outline:1px solid var(--line);contain:strict}
+.th.on .thi{outline:2px solid var(--pri)}.thi .slide{transform:scale(.1302);pointer-events:none}
+#stage{flex:1;display:grid;place-items:center;overflow:hidden;position:relative}
+#scaler{position:relative;box-shadow:0 10px 40px #0008}
+.slide{position:absolute;left:0;top:0;width:960px;height:540px;overflow:hidden;transform-origin:0 0}
+.el{position:absolute}.el img{width:100%;height:100%;display:block;pointer-events:none}
+.el svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible}
+.tx{position:absolute;inset:0;display:flex;flex-direction:column;white-space:pre-wrap;overflow-wrap:break-word;outline:none}
+.bl{position:relative;padding-left:1.1em;margin-bottom:.35em}
+.bl::before{content:'';position:absolute;left:.12em;top:calc(var(--lh,1.2)*.5em - .2em);width:.4em;height:.4em;border-radius:50%;background:var(--bc)}
+.ed .el{cursor:move}.ed .el:hover{outline:calc(1px/var(--s,1)) dashed #7c83ffaa}
+.ed .el.sel{outline:calc(2px/var(--s,1)) solid #7c83ff}
+.tx[contenteditable=true]{cursor:text;background:#7c83ff14}
+.h{position:absolute;width:calc(14px/var(--s,1));height:calc(14px/var(--s,1));right:calc(-7px/var(--s,1));bottom:calc(-7px/var(--s,1));background:#fff;border:calc(2px/var(--s,1)) solid #7c83ff;border-radius:3px;cursor:nwse-resize}
+#docWrap{flex:1;overflow:auto;padding:30px 20px}
+#page{width:816px;max-width:100%;min-height:1056px;margin:0 auto;background:#fff;color:var(--fg);padding:72px 80px;box-shadow:0 10px 40px #0008;outline:none;font-family:var(--bf);font-size:calc(15px*var(--fs,1));line-height:1.6}
+#page h1{font-family:var(--hf);font-size:2.3em;line-height:1.15;margin:0 0 .2em;padding-bottom:.35em;border-bottom:4px solid var(--a)}
+#page .ds{color:var(--mu);font-size:1.15em;margin:0 0 1.6em}
+#page h2{font-family:var(--hf);color:var(--a);font-size:1.55em;margin:1.3em 0 .35em}
+#page h3{font-family:var(--hf);font-size:1.2em;margin:1em 0 .3em}
+#page p{margin:0 0 .7em}#page ul{padding-left:1.4em;margin:0 0 .8em}#page li{margin-bottom:.25em}#page li::marker{color:var(--a)}
+#page blockquote{margin:1em 0;padding:.8em 1.1em;border-left:5px solid var(--a);background:var(--sf);border-radius:0 8px 8px 0;font-style:italic}
+#empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mut)}
+#right{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs button{flex:1;border:0;border-radius:0;background:none;padding:10px}
+.tabs button.on{box-shadow:inset 0 -2px 0 var(--pri)}
+#chat{display:flex;flex-direction:column;flex:1;min-height:0}
+#msgs{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.m{padding:8px 10px;border-radius:10px;max-width:94%;white-space:pre-wrap;word-wrap:break-word}
+.m.u{align-self:flex-end;background:#2b3170}.m.b{background:var(--panel2)}.m .acts{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+#chips{display:flex;flex-wrap:wrap;gap:4px;padding:0 10px 6px}.chip{font-size:11px;padding:3px 8px;border-radius:99px}
+#ask{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}#ask textarea{flex:1;resize:none;height:58px}
+#design{overflow:auto;padding:10px;flex:1}
+.sec{margin-bottom:16px}.sec h4{margin:0 0 7px;font-size:11px;text-transform:uppercase;color:var(--mut);letter-spacing:.06em}
+.tg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tc{border-radius:8px;padding:7px 8px;cursor:pointer;border:2px solid #0000;font-size:12px}.tc.on{border-color:var(--pri)}
+.tc i{display:inline-block;width:16px;height:8px;border-radius:2px;margin-right:3px}
+.row{display:flex;gap:5px;align-items:center;margin-bottom:6px;flex-wrap:wrap}.row>label{width:62px;color:var(--mut);font-size:12px}
+.n{width:62px}.sw{width:20px;height:20px;border-radius:5px;border:1px solid #fff4;padding:0}.sw.on{outline:2px solid var(--pri)}
+.sw.none{background:var(--ui);font-size:11px;line-height:1}
+#present{position:fixed;inset:0;background:#000;z-index:200;cursor:pointer}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(80px);background:#000;border:1px solid var(--line);padding:8px 14px;border-radius:8px;transition:.2s;z-index:300}
+#toast.on{transform:translateX(-50%)}
+#print{display:none}
+@media print{html,body{height:auto;overflow:visible;background:#fff}#app,#present,#toast,.modal{display:none!important}#print{display:block}
+ .pslide{position:relative;width:960px;height:540px;overflow:hidden;break-after:page}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+ <div class="logo">◆ DocForge<span>LOCAL</span></div>
+ <input id="pname" placeholder="Project name">
+ <span id="saved"></span><div class="sp"></div>
+ <button id="bUndo" title="Undo (Ctrl+Z)">↶</button><button id="bRedo" title="Redo (Ctrl+Y)">↷</button>
+ <button id="bImport" title="Import files (or drop them anywhere)">⇪ Import</button>
+ <button id="bShape">⬟ Shapes</button><button id="bPresent">▶ Present</button>
+ <div class="dd"><button id="bExport" class="pri">⇩ Export ▾</button><div id="exMenu" class="menu"></div></div>
+ <input type="file" id="file" hidden multiple>
+ <input type="file" id="imgFile" hidden accept="image/*">
+</header>
+<main>
+ <aside id="side">
+  <div class="top"><button id="nSlides">＋ Slides</button><button id="nDoc">＋ Doc</button><input id="search" placeholder="Search projects…"></div>
+  <div id="plist"></div>
+  <div class="foot"><div>💾 Auto-saved in this browser</div><div id="mods"></div></div>
+ </aside>
+ <section id="center">
+  <div id="tb"></div>
+  <div id="wrap">
+   <div id="thumbs"></div>
+   <div id="stage"><div id="scaler"></div></div>
+   <div id="docWrap"><div id="page" contenteditable="true" spellcheck="true"></div></div>
+   <div id="empty"><div><h2>No project open</h2><p>Create one on the left, or ask the Assistant →</p></div></div>
+  </div>
+ </section>
+ <aside id="right">
+  <div class="tabs"><button data-tab="chat" class="on">✨ Assistant</button><button data-tab="design">🎨 Design</button></div>
+  <div id="chat">
+   <div id="msgs"></div><div id="chips"></div>
+   <div id="ask"><textarea id="q" placeholder="Describe a deck or doc, or ask for an edit… (Enter = send)"></textarea><button id="send" class="pri">➤</button></div>
+   <div id="aiSlot"></div>
+  </div>
+  <div id="design" hidden></div>
+ </aside>
+</main>
+</div>
+<div id="present" hidden></div><div id="toast"></div><div id="print"></div>
+
+<script>
+'use strict';
+/* =====================================================================
+   DocForge core (Part 1). Add-on modules extend window.DF:
+   DF.exporters.push({id,label,types:['slides'|'doc'],run(project)})
+   DF.importers.push({test(file)->bool, run(file)})
+   DF.ai = {handle(text)->Promise}   DF.shapes = {open(prompt)}
+   Data model: Project{id,name,type,theme,slides[{id,bg,els[]}],blocks[{t,h}],fs,v}
+   Element: text{k:'text',x,y,w,h,text,sz,b,i,c,al,va,f,bul,lh,pad,op,tag}
+            shape{k:'shape',s,fill,ln,lw,op,(+text props)}  img{k:'img',src,op}
+   Colors: '#hex' or theme roles '@bg @surface @fg @muted @accent @accent2 @on'
+   ===================================================================== */
+const DF=window.DF={exporters:[],importers:[],ai:null,shapes:null,mods:{}};
+
+/* ---------- utils ---------- */
+const $=s=>document.querySelector(s);
+const uid=()=>Math.random().toString(36).slice(2,10);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const cap=s=>s?s[0].toUpperCase()+s.slice(1):s;
+const W=960,H=540;
+const debounce=(f,ms)=>{let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(...a),ms)}};
+const hex=h=>{h=String(h||'#000').replace('#','');if(h.length===3)h=h.replace(/./g,'$&$&');return(/^[0-9a-f]{6}/i.test(h)?h.slice(0,6):'000000').toUpperCase()};
+const rgb=h=>{const n=parseInt(hex(h),16);return[n>>16&255,n>>8&255,n&255]};
+const lum=h=>{const[r,g,b]=rgb(h);return(.299*r+.587*g+.114*b)/255};
+const mix=(a,b,t)=>{const A=rgb(a),B=rgb(b);return'#'+A.map((v,i)=>Math.round(v+(B[i]-v)*t).toString(16).padStart(2,'0')).join('')};
+const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const DP=new DOMParser(),strip=h=>DP.parseFromString(String(h||''),'text/html').body.textContent||'';
+const safeName=s=>(s||'untitled').replace(/[^\w\- ]+/g,'').trim().slice(0,60)||'untitled';
+const loadImg=src=>new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src});
+const readURL=f=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f)});
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2400)}
+const ago=t=>{const s=(Date.now()-t)/1e3;return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':new Date(t).toLocaleDateString()};
+
+/* ---------- themes ---------- */
+const THEMES={
+ modern:{name:'Modern',bg:'#ffffff',surface:'#f1f5f9',fg:'#0f172a',muted:'#64748b',accent:'#6366f1',accent2:'#ec4899',head:'Arial',font:'Arial',deco:'blobs'},
+ dark:{name:'Midnight',bg:'#0f172a',surface:'#1e293b',fg:'#f8fafc',muted:'#94a3b8',accent:'#38bdf8',accent2:'#a78bfa',head:'Arial',font:'Arial',deco:'blobs'},
+ corporate:{name:'Corporate',bg:'#ffffff',surface:'#eef2f7',fg:'#1f2937',muted:'#6b7280',accent:'#1d4ed8',accent2:'#0ea5e9',head:'Arial',font:'Arial',deco:'bar'},
+ minimal:{name:'Minimal',bg:'#fafafa',surface:'#efefef',fg:'#111111',muted:'#737373',accent:'#111111',accent2:'#a3a3a3',head:'Arial',font:'Arial',deco:'line'},
+ elegant:{name:'Elegant',bg:'#fbf8f3',surface:'#f1ebe1',fg:'#2b2622',muted:'#8a7f73',accent:'#b08d57',accent2:'#6b4f3a',head:'Georgia',font:'Georgia',deco:'frame'},
+ playful:{name:'Playful',bg:'#fffbeb',surface:'#fef3c7',fg:'#1f2937',muted:'#78716c',accent:'#f97316',accent2:'#10b981',head:'Trebuchet MS',font:'Trebuchet MS',deco:'dots'},
+ nature:{name:'Nature',bg:'#f6fbf4',surface:'#e3f1dc',fg:'#1c2b1a',muted:'#5f7359',accent:'#2f855a',accent2:'#a3c644',head:'Georgia',font:'Arial',deco:'blobs'},
+ ocean:{name:'Ocean',bg:'#f0f9ff',surface:'#e0f2fe',fg:'#0c4a6e',muted:'#4b7a94',accent:'#0284c7',accent2:'#14b8a6',head:'Arial',font:'Arial',deco:'blobs'},
+ sunset:{name:'Sunset',bg:'#fff7ed',surface:'#ffedd5',fg:'#431407',muted:'#9a5b3c',accent:'#ea580c',accent2:'#db2777',head:'Verdana',font:'Verdana',deco:'bar'},
+ neon:{name:'Neon',bg:'#0a0a0f',surface:'#16161f',fg:'#e5e7eb',muted:'#8b8ba7',accent:'#22d3ee',accent2:'#f0abfc',head:'Courier New',font:'Arial',deco:'neon'}
+};
+const FONTS=['Arial','Verdana','Tahoma','Trebuchet MS','Georgia','Times New Roman','Courier New'];
+const LBL={accent:'Accent',accent2:'Accent 2',bg:'Background',surface:'Surface',fg:'Text',muted:'Muted'};
+const fontCSS=f=>`'${f}', Arial, sans-serif`;
+const fontOf=(e,t)=>e.f==='head'?t.head:t.font;
+function col(v,t){if(!v)return'none';if(v[0]!=='@')return v;const k=v.slice(1);if(k==='on')return lum(t.accent)>.62?'#111111':'#ffffff';return t[k]||'#000000'}
+function docColors(t){const dark=lum(t.bg)<.5;let a=t.accent;if(lum(a)>.7)a=mix(a,'#000000',.35);return{a,fg:dark?'#1f2937':t.fg,mu:dark?'#6b7280':t.muted,sf:mix(a,'#ffffff',.9)}}
+
+/* ---------- shapes (100x100 paths; p = PowerPoint preset) ---------- */
+function starPath(n,ri){let d='';for(let i=0;i<n*2;i++){const r=i%2?ri:50,a=Math.PI*i/n-Math.PI/2;d+=(i?'L':'M')+(50+r*Math.cos(a)).toFixed(1)+' '+(50+r*Math.sin(a)).toFixed(1)}return d+'Z'}
+const SHAPES={
+ rect:{n:'Rectangle',d:'M0 0H100V100H0Z',p:'rect'},
+ roundRect:{n:'Rounded',d:'M12 0H88Q100 0 100 12V88Q100 100 88 100H12Q0 100 0 88V12Q0 0 12 0Z',p:'roundRect'},
+ ellipse:{n:'Circle',d:'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0Z',p:'ellipse'},
+ triangle:{n:'Triangle',d:'M50 0L100 100H0Z',p:'triangle'},
+ diamond:{n:'Diamond',d:'M50 0L100 50L50 100L0 50Z',p:'diamond'},
+ pentagon:{n:'Pentagon',d:'M50 0L100 38L81 100H19L0 38Z',p:'pentagon'},
+ hexagon:{n:'Hexagon',d:'M25 0H75L100 50L75 100H25L0 50Z',p:'hexagon'},
+ octagon:{n:'Octagon',d:'M30 0H70L100 30V70L70 100H30L0 70V30Z',p:'octagon'},
+ star:{n:'Star',d:starPath(5,20),p:'star5'},
+ burst:{n:'Badge',d:starPath(12,40),p:'star12'},
+ heart:{n:'Heart',d:'M50 96C22 74 0 56 0 30C0 12 14 0 29 0C39 0 46 6 50 14C54 6 61 0 71 0C86 0 100 12 100 30C100 56 78 74 50 96Z',p:'heart'},
+ arrow:{n:'Arrow',d:'M0 32H62V6L100 50L62 94V68H0Z',p:'rightArrow'},
+ chevron:{n:'Chevron',d:'M0 0H68L100 50L68 100H0L32 50Z',p:'chevron'},
+ bubble:{n:'Speech',d:'M10 0H90Q100 0 100 10V64Q100 74 90 74H46L24 100L28 74H10Q0 74 0 64V10Q0 0 10 0Z',p:'wedgeRoundRectCallout'},
+ cloud:{n:'Cloud',d:'M24 88C8 88 0 76 2 63C4 51 14 45 24 47C23 28 38 14 55 19C65 6 88 10 89 31C100 35 102 54 94 64C98 78 87 88 74 88Z',p:'cloud'},
+ bolt:{n:'Lightning',d:'M42 0H78L58 38H82L26 100L40 56H18Z',p:'lightningBolt'},
+ plus:{n:'Plus',d:'M35 0H65V35H100V65H65V100H35V65H0V35H35Z',p:'plus'},
+ ring:{n:'Ring',d:'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0ZM50 24A26 26 0 1 0 50 76A26 26 0 1 0 50 24Z',p:'donut',eo:1},
+ para:{n:'Parallelogram',d:'M25 0H100L75 100H0Z',p:'parallelogram'},
+ blob:{n:'Blob',d:'M52 2C76 0 98 18 98 42C100 66 86 94 58 98C30 102 4 86 2 58C0 32 26 4 52 2Z',p:'ellipse'}
+};
+function scalePath(d,sx,sy){const tk=d.match(/[A-Za-z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g),N={M:2,L:2,T:2,H:1,V:1,Q:4,S:4,C:6,A:7,Z:0};let o='',i=0,c='';
+ while(i<tk.length){if(/[A-Za-z]/.test(tk[i])){c=tk[i++].toUpperCase();o+=c;if(c==='Z')continue}const n=N[c];if(!n){i++;continue}const a=tk.slice(i,i+n).map(Number);i+=n;
+  const r=c==='H'?[a[0]*sx]:c==='V'?[a[0]*sy]:c==='A'?[a[0]*sx,a[1]*sy,a[2],a[3],a[4],a[5]*sx,a[6]*sy]:a.map((v,j)=>v*(j%2?sy:sx));o+=r.map(v=>+v.toFixed(2)).join(' ')+' '}return o}
+function shapeD(s,w,h){if(s==='roundRect'){const r=Math.min(w,h)*.1;return`M${r} 0H${w-r}Q${w} 0 ${w} ${r}V${h-r}Q${w} ${h} ${w-r} ${h}H${r}Q0 ${h} 0 ${h-r}V${r}Q0 0 ${r} 0Z`}return scalePath((SHAPES[s]||SHAPES.rect).d,w/100,h/100)}
+
+/* ---------- storage: IndexedDB with localStorage fallback ---------- */
+const DB={db:null,mem:false,
+ async open(){try{this.db=await new Promise((res,rej)=>{const r=indexedDB.open('docforge-local',1);r.onupgradeneeded=()=>r.result.createObjectStore('p',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}catch(e){this.mem=true}},
+ req(m,fn){return new Promise((res,rej)=>{const q=fn(this.db.transaction('p',m).objectStore('p'));q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})},
+ async all(){if(this.mem){try{return JSON.parse(lsGet('df-p')||'[]')}catch(e){return[]}}return this.req('readonly',s=>s.getAll())},
+ put(p){if(this.mem){lsSet('df-p',JSON.stringify(projects));return Promise.resolve()}return this.req('readwrite',s=>s.put(p))},
+ del(id){if(this.mem){lsSet('df-p',JSON.stringify(projects));return Promise.resolve()}return this.req('readwrite',s=>s.delete(id))}
+};
+
+/* ---------- state, autosave, undo ---------- */
+let projects=[],P=null,cs=0,sel=null,scale=1,undo=[],redo=[],snap='';
+const selEl=()=>P&&P.type==='slides'?P.slides[cs]?.els.find(e=>e.id===sel):null;
+function newProject(type,name,tk='modern'){return{id:uid(),name:name||'Untitled',type,theme:{...THEMES[tk],key:tk},slides:type==='slides'?[]:undefined,blocks:type==='doc'?[]:undefined,created:Date.now(),updated:Date.now(),v:0,fs:1}}
+const saveSoon=debounce(saveNow,300);
+async function saveNow(){if(!P)return;const p=P;try{await DB.put(p);$('#saved').textContent='✓ Saved '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}catch(e){$('#saved').textContent='⚠ Save failed'}}
+function commit(o={}){if(!P)return;const s=JSON.stringify(P);if(s===snap)return;undo.push(snap);if(undo.length>40)undo.shift();redo=[];snap=s;P.updated=Date.now();saveSoon();
+ if(o.render!==false)renderEditor();else if(P.type==='slides')renderThumb(cs);renderProjects()}
+function replaceP(np){const i=projects.findIndex(p=>p.id===np.id);projects[i]=np;P=np;sel=null;if(P.slides)cs=Math.max(0,Math.min(cs,P.slides.length-1));saveSoon();renderAll()}
+function doUndo(){if(!undo.length)return toast('Nothing to undo');redo.push(snap);snap=undo.pop();replaceP(JSON.parse(snap))}
+function doRedo(){if(!redo.length)return toast('Nothing to redo');undo.push(snap);snap=redo.pop();replaceP(JSON.parse(snap))}
+function openProject(id,noFlush){if(!noFlush)saveNow();P=projects.find(p=>p.id===id)||null;cs=0;sel=null;undo=[];redo=[];snap=P?JSON.stringify(P):'';if(P)lsSet('df-last',id);renderAll()}
+function addProject(p,msg){saveNow();projects.unshift(p);DB.put(p);openProject(p.id,true);if(msg)bot(msg)}
+async function deleteProject(id){projects=projects.filter(p=>p.id!==id);await DB.del(id);if(P&&P.id===id){P=null;openProject(projects[0]?.id,true)}else renderProjects()}
+function duplicateProject(id){const s=projects.find(p=>p.id===id);if(!s)return;const c=JSON.parse(JSON.stringify(s));c.id=uid();c.name+=' copy';c.created=c.updated=Date.now();addProject(c)}
+
+/* ---------- layout engine ---------- */
+const T_=(text,x,y,w,h,o={})=>({id:uid(),k:'text',x,y,w,h,text,sz:20,c:'@fg',al:'l',va:'t',f:'body',op:1,...o});
+const S_=(s,x,y,w,h,fill,o={})=>({id:uid(),k:'shape',s,x,y,w,h,fill,op:1,ln:null,lw:0,...o});
+const slide=(els,bg='@bg')=>({id:uid(),bg,els});
+function deco(t,v){const e=[],c=v==='content';switch(t.deco){
+ case'blobs':if(c)e.push(S_('ellipse',860,-70,180,180,'@accent',{op:.12}));else e.push(S_('blob',600,-140,480,440,'@accent',{op:.16}),S_('ellipse',780,330,280,280,'@accent2',{op:.14}));break;
+ case'bar':e.push(S_('rect',0,0,c?14:28,540,'@accent'));if(!c)e.push(S_('rect',28,0,8,540,'@accent2'));break;
+ case'line':e.push(S_('rect',60,c?508:470,840,2,'@fg',{op:.2}));break;
+ case'frame':e.push(S_('rect',22,22,916,496,null,{ln:'@accent',lw:1.5}));if(!c)e.push(S_('rect',32,32,896,476,null,{ln:'@accent',lw:.75}));break;
+ case'dots':(c?[[900,30,26,'@accent'],[925,66,14,'@accent2']]:[[820,60,70,'@accent'],[880,150,34,'@accent2'],[760,420,46,'@accent2'],[850,370,90,'@accent'],[60,460,28,'@accent']]).forEach(([x,y,r,f])=>e.push(S_('ellipse',x,y,r,r,f,{op:.9})));break;
+ case'neon':if(c)e.push(S_('rect',60,516,120,3,'@accent'),S_('rect',180,516,60,3,'@accent2'));else e.push(S_('rect',0,0,960,6,'@accent'),S_('rect',0,534,960,6,'@accent2'),S_('rect',40,40,44,4,'@accent'),S_('rect',40,40,4,44,'@accent'),S_('rect',876,496,44,4,'@accent2'),S_('rect',916,456,4,44,'@accent2'));break}
+ return e}
+const head=s=>[T_(s,60,40,840,64,{sz:s.length>40?28:34,b:1,f:'head',va:'m'}),S_('rect',60,110,56,5,'@accent')];
+function sTitle(title,sub,t){return slide([...deco(t,'title'),S_('rect',80,150,72,6,'@accent'),T_(title,80,170,720,170,{sz:title.length>38?40:54,b:1,f:'head',va:'b',lh:1.1}),T_(sub||'',80,352,700,60,{sz:22,c:'@muted'})])}
+function sAgenda(secs,t){const els=[...deco(t,'content'),...head('Agenda')],list=secs.slice(0,10),half=Math.ceil(list.length/2),gap=Math.min(70,330/Math.max(half,1));
+ list.forEach((s,i)=>{const c=i<half?0:1,r=c?i-half:i,x=60+c*440,y=150+r*gap;els.push(S_('ellipse',x,y,40,40,'@accent',{text:String(i+1),sz:16,b:1,c:'@on',al:'c',va:'m'}),T_(s.t,x+56,y,360,40,{sz:20,va:'m',tag:'item'}))});return slide(els)}
+function sClose(title,t){return slide([...deco(t,'title'),T_('Thank you',80,180,800,100,{sz:60,b:1,f:'head',al:'c',va:'m'}),S_('rect',452,290,56,5,'@accent'),T_(title,80,310,800,50,{sz:20,c:'@muted',al:'c'})])}
+const LAY={
+ bullets:(s,t)=>slide([...deco(t,'content'),...head(s.t),T_(s.b.join('\n')||s.p,60,145,840,350,{sz:24,bul:s.b.length?1:0,lh:1.4})]),
+ bulletsCard:(s,t)=>!s.p?LAY.bullets(s,t):slide([...deco(t,'content'),...head(s.t),T_(s.b.join('\n'),60,145,500,350,{sz:22,bul:1,lh:1.4}),S_('roundRect',600,145,300,300,'@surface',{text:s.p,sz:18,c:'@fg',pad:26,va:'m',lh:1.4})]),
+ cards:(s,t)=>{const els=[...deco(t,'content'),...head(s.t)];s.b.slice(0,3).forEach((b,i)=>{const x=60+i*286;els.push(S_('roundRect',x,150,268,320,'@surface'),S_('ellipse',x+24,174,56,56,'@accent',{text:String(i+1).padStart(2,'0'),sz:20,b:1,c:'@on',al:'c',va:'m'}),T_(b,x+24,250,220,200,{sz:21,lh:1.3,tag:'item'}))});return slide(els)},
+ split:(s,t)=>slide([S_('rect',0,0,380,540,'@accent'),T_(s.t,48,0,290,540,{sz:36,b:1,f:'head',c:'@on',va:'m',lh:1.15}),T_(s.b.join('\n')||s.p,430,60,470,420,{sz:22,bul:s.b.length?1:0,lh:1.45,va:'m'})]),
+ twocol:(s,t)=>{const h=Math.ceil(s.b.length/2);return slide([...deco(t,'content'),...head(s.t),S_('roundRect',60,145,405,340,'@surface'),S_('roundRect',495,145,405,340,'@surface'),T_(s.b.slice(0,h).join('\n'),88,170,350,290,{sz:21,bul:1,lh:1.4}),T_(s.b.slice(h).join('\n'),523,170,350,290,{sz:21,bul:1,lh:1.4})])},
+ quote:(s,t)=>slide([...deco(t,'content'),T_('“',100,40,120,160,{sz:160,b:1,c:'@accent',f:'head',lh:1}),T_(s.p||s.t,150,170,680,220,{sz:(s.p||'').length>160?24:30,i:1,f:'head',lh:1.35,va:'m'}),T_('— '+s.t,150,410,680,40,{sz:18,c:'@muted'})])
+};
+const ORDER=['bulletsCard','cards','split','twocol','bullets'];
+function pickLayout(s,i,v){if(!s.b.length)return s.p?'quote':'bullets';let L=ORDER[(i+v)%ORDER.length];if(L==='cards'&&s.b.length!==3)L='bulletsCard';if(L==='twocol'&&s.b.length<4)L='split';if(L==='bulletsCard'&&!s.p)L='bullets';return L}
+function normSecs(secs){const out=[];for(const s of secs){let p=s.p||'';if(p.length>260){const c=p.slice(0,260),i=c.lastIndexOf('. ');p=i>80?c.slice(0,i+1):c.replace(/\s+\S*$/,'')+'…'}
+ const b=(s.b||[]).map(x=>x.length>110?x.slice(0,107).replace(/\s+\S*$/,'')+'…':x);if(b.length<=6)out.push({t:s.t,p,b});else for(let i=0;i<b.length;i+=6)out.push({t:i?s.t+' (cont.)':s.t,p:i?'':p,b:b.slice(i,i+6)})}return out}
+function buildDeck(title,sub,secs,t,v=0,agenda=secs.length>=4){const out=[sTitle(title,sub,t)];if(agenda)out.push(sAgenda(secs,t));secs.forEach((s,i)=>out.push(LAY[pickLayout(s,i,v)](s,t)));out.push(sClose(title,t));return out}
+const secsToBlocks=secs=>secs.flatMap(s=>[{t:'h1',h:esc(s.t)},...(s.p?[{t:'p',h:esc(s.p)}]:[]),...s.b.map(x=>({t:'li',h:esc(x)}))]);
+const buildDoc=(title,sub,secs)=>[{t:'title',h:esc(title)},...(sub?[{t:'sub',h:esc(sub)}]:[]),...secsToBlocks(secs)];
+function extractSecs(p){let title=p.name,sub='';const secs=[];
+ if(p.type==='doc'){let cur=null;for(const b of p.blocks){const tx=strip(b.h).trim();if(!tx)continue;
+  if(b.t==='title'){title=tx;continue}if(b.t==='sub'&&!secs.length){sub=tx;continue}
+  if(b.t==='h1'||b.t==='h2'){cur={t:tx,p:'',b:[]};secs.push(cur);continue}
+  if(!cur){cur={t:'Overview',p:'',b:[]};secs.push(cur)}
+  if(b.t==='li')cur.b.push(tx);else cur.p+=(cur.p?' ':'')+tx}return{title,sub,secs}}
+ p.slides.forEach((sl,i)=>{const tx=sl.els.filter(e=>(e.k==='text'||e.text)&&String(e.text||'').trim()&&e.tag!=='num').sort((a,b)=>a.y-b.y||a.x-b.x);
+  const cand=tx.filter(e=>!/^[\s“”"—\-\d.]+$/.test(e.text)&&!/^— /.test(e.text));if(!cand.length)return;
+  const hd=cand.filter(e=>e.tag!=='item').reduce((a,b)=>!a||b.sz>a.sz?b:a,null)||cand[0];
+  if(i===0){title=hd.text.replace(/\n/g,' ');sub=cand.find(e=>e!==hd)?.text||'';return}
+  if(/^(agenda|thank you|questions\??)$/i.test(hd.text.trim()))return;
+  const q=tx.find(e=>/^— /.test(e.text));
+  const s={t:q?q.text.slice(2):hd.text.replace(/\n/g,' '),p:q?hd.text:'',b:[]};
+  if(!q)cand.filter(e=>e!==hd).forEach(e=>{const ls=e.text.split('\n').map(x=>x.trim()).filter(Boolean);if(e.bul||e.tag==='item'||ls.length>1)s.b.push(...ls);else s.p+=(s.p?' ':'')+e.text});
+  secs.push(s)});
+ return{title,sub,secs}}
+const SAMPLE={t:'Slide title',p:'A short supporting statement that adds context.',b:['First key point','Second key point','Third key point']};
+const NEWSLIDES={bullets:'Bullets',bulletsCard:'Bullets + card',cards:'3 cards',split:'Split',twocol:'Two columns',quote:'Quote',title:'Title',agenda:'Agenda',closing:'Closing',blank:'Blank'};
+function makeSlide(kind){const t=P.theme,s=JSON.parse(JSON.stringify(SAMPLE));
+ if(kind==='title')return sTitle(P.name,'Subtitle',t);if(kind==='agenda')return sAgenda(extractSecs(P).secs.length?extractSecs(P).secs:[{t:'Topic one'},{t:'Topic two'},{t:'Topic three'}],t);
+ if(kind==='closing')return sClose(P.name,t);if(kind==='blank')return slide([]);
+ if(kind==='twocol')s.b.push('Fourth key point');if(kind==='quote'){s.t='Author name';s.p='A memorable quote or bold statement goes here.';s.b=[]}
+ return LAY[kind](s,t)}
+function redesign(){if(!P||P.type!=='slides')return;const o=extractSecs(P),imgs=P.slides.map(s=>s.els.filter(e=>e.k==='img'));P.v=(P.v||0)+1;
+ P.slides=buildDeck(o.title,o.sub,normSecs(o.secs),P.theme,P.v);imgs.forEach((a,i)=>P.slides[i]&&P.slides[i].els.push(...a));cs=0;sel=null;commit();toast('Redesigned — Ctrl+Z to undo')}
+
+/* ---------- slide rendering ---------- */
+function place(n,e){const s=n.style;s.left=e.x+'px';s.top=e.y+'px';s.width=e.w+'px';s.height=e.h+'px'}
+function textNode(e,t){const d=document.createElement('div'),s=d.style,sh=e.k==='shape';d.className='tx';
+ s.fontSize=e.sz+'px';s.color=col(e.c||'@fg',t);s.fontFamily=fontCSS(fontOf(e,t));s.fontWeight=e.b?700:400;s.fontStyle=e.i?'italic':'normal';
+ s.textAlign={l:'left',c:'center',r:'right'}[e.al||'l'];s.justifyContent={t:'flex-start',m:'center',b:'flex-end'}[e.va||(sh?'m':'t')];
+ s.lineHeight=e.lh||1.2;s.padding=(e.pad||0)+'px';s.setProperty('--lh',e.lh||1.2);
+ if(e.bul){s.setProperty('--bc',col('@accent',t));for(const l of String(e.text||'').split('\n')){const r=document.createElement('div');r.className='bl';r.textContent=l||'\u00a0';d.appendChild(r)}}
+ else d.textContent=e.text||'';return d}
+function shapeSVG(e,t){const sh=SHAPES[e.s]||SHAPES.rect,lw=e.ln?(e.lw||2):0;return`<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none"><path d="${shapeD(e.s,e.w,e.h)}" fill="${e.fill?col(e.fill,t):'none'}" fill-opacity="${e.op??1}"${sh.eo?' fill-rule="evenodd"':''} stroke="${lw?col(e.ln,t):'none'}" stroke-width="${lw}"/></svg>`}
+function elNode(e,t){const n=document.createElement('div');n.className='el';n.dataset.id=e.id;place(n,e);
+ if(e.k==='img'){const im=new Image();im.src=e.src;im.draggable=false;n.appendChild(im);n.style.opacity=e.op??1}
+ else if(e.k==='shape'){n.innerHTML=shapeSVG(e,t);if(e.text)n.appendChild(textNode(e,t))}
+ else{n.appendChild(textNode(e,t));n.style.opacity=e.op??1}return n}
+function slideEl(sl,t){const d=document.createElement('div');d.className='slide';d.style.background=col(sl.bg||'@bg',t);for(const e of sl.els)d.appendChild(elNode(e,t));return d}
+function renderSlide(){const sc=$('#scaler');sc.innerHTML='';if(!P||P.type!=='slides')return;const sl=P.slides[cs];if(!sl)return;const d=slideEl(sl,P.theme);d.classList.add('ed');sc.appendChild(d);fit();markSel()}
+function fit(){const st=$('#stage'),sc=$('#scaler');if(!st.clientWidth)return;scale=Math.max(.1,Math.min((st.clientWidth-48)/W,(st.clientHeight-48)/H));sc.style.width=W*scale+'px';sc.style.height=H*scale+'px';sc.style.setProperty('--s',scale);const d=sc.firstChild;if(d)d.style.transform=`scale(${scale})`}
+function markSel(){$('#scaler').querySelectorAll('.el').forEach(n=>{const on=n.dataset.id===sel;n.classList.toggle('sel',on);n.querySelector(':scope>.h')?.remove();if(on){const h=document.createElement('div');h.className='h';n.appendChild(h)}})}
+function thumb(sl,i){const w=document.createElement('div');w.className='th'+(i===cs?' on':'');w.draggable=true;w.innerHTML=`<span>${i+1}</span><div class="thi"></div>`;w.lastChild.appendChild(slideEl(sl,P.theme));
+ w.onclick=()=>goSlide(i);w.ondragstart=e=>e.dataTransfer.setData('df/slide',i);w.ondragover=e=>e.preventDefault();
+ w.ondrop=e=>{const f=e.dataTransfer.getData('df/slide');if(f!==''){e.preventDefault();e.stopPropagation();moveSlide(+f,i)}};return w}
+function renderThumbs(){const b=$('#thumbs');b.innerHTML='';P.slides.forEach((s,i)=>b.appendChild(thumb(s,i)))}
+function renderThumb(i){const o=$('#thumbs').children[i];if(o&&P.slides[i])o.replaceWith(thumb(P.slides[i],i))}
+function goSlide(i){cs=i;sel=null;[...$('#thumbs').children].forEach((c,j)=>c.classList.toggle('on',j===i));$('#thumbs').children[i]?.scrollIntoView({block:'nearest'});renderSlide();renderDesign()}
+
+/* ---------- slide ops ---------- */
+function addSlide(kind){P.slides.splice(cs+1,0,makeSlide(kind));cs++;sel=null;commit()}
+function delSlide(i=cs){if(P.slides.length<=1)P.slides=[slide([])];else P.slides.splice(i,1);cs=Math.min(cs,P.slides.length-1);sel=null;commit()}
+function dupSlide(){const c=JSON.parse(JSON.stringify(P.slides[cs]));c.id=uid();c.els.forEach(e=>e.id=uid());P.slides.splice(cs+1,0,c);cs++;commit()}
+function moveSlide(a,b){if(a===b||!P.slides[a])return;b=Math.max(0,Math.min(P.slides.length-1,b));const[s]=P.slides.splice(a,1);P.slides.splice(b,0,s);cs=b;commit()}
+function addEl(e){P.slides[cs].els.push(e);sel=e.id;commit()}
+const addTextEl=(text='New text')=>addEl(T_(text,280,230,400,60,{sz:28}));
+const addShapeEl=(k,fill='@accent')=>addEl(/arrow|chevron|para/.test(k)?S_(k,350,190,260,160,fill):S_(k,380,170,200,200,fill));
+function addImageEl(src,w,h,max=420){if(!P||P.type!=='slides')return toast('Open a slides project first');const k=Math.min(1,max/w,max/h);
+ addEl({id:uid(),k:'img',x:Math.round((W-w*k)/2),y:Math.round((H-h*k)/2),w:Math.round(w*k),h:Math.round(h*k),src,op:1})}
+function delEl(){const s=P.slides[cs];s.els=s.els.filter(e=>e.id!==sel);sel=null;commit()}
+function dupEl(){const e=selEl();if(!e)return;const c={...e,id:uid(),x:e.x+20,y:e.y+20};P.slides[cs].els.push(c);sel=c.id;commit()}
+function layer(front){const s=P.slides[cs],i=s.els.findIndex(e=>e.id===sel);if(i<0)return;const[e]=s.els.splice(i,1);front?s.els.push(e):s.els.unshift(e);commit()}
+function applyTheme(k){P.theme={...THEMES[k],key:k};commit();renderDesign()}
+function setThemeColor(role,v){const t=P.theme;t[role]=v;if(role==='bg'&&Math.abs(lum(t.bg)-lum(t.fg))<.4){t.fg=lum(t.bg)<.5?'#f8fafc':'#111827';t.muted=mix(t.fg,t.bg,.4);t.surface=mix(t.bg,t.fg,.08)}commit();renderDesign()}
+
+/* ---------- doc editor ---------- */
+function blocksToHTML(bs){let h='',ul=false;for(const b of bs){if(b.t==='li'){if(!ul){h+='<ul>';ul=true}h+=`<li>${b.h}</li>`;continue}if(ul){h+='</ul>';ul=false}
+ h+=({title:`<h1>${b.h}</h1>`,sub:`<p class="ds">${b.h}</p>`,h1:`<h2>${b.h}</h2>`,h2:`<h3>${b.h}</h3>`,quote:`<blockquote>${b.h}</blockquote>`}[b.t]||`<p>${b.h||'<br>'}</p>`)}
+ if(ul)h+='</ul>';return h||'<p><br></p>'}
+function cleanInline(n){let s='';for(const c of n.childNodes){if(c.nodeType===3)s+=esc(c.nodeValue);else if(c.nodeType===1){const t=c.tagName,i=cleanInline(c);
+ s+=t==='B'||t==='STRONG'?`<b>${i}</b>`:t==='I'||t==='EM'?`<i>${i}</i>`:t==='U'?`<u>${i}</u>`:t==='BR'?'<br>':i}}return s.replace(/<br>$/,'')}
+function htmlToBlocks(root){const out=[];for(const n of root.childNodes){if(n.nodeType===3){if(n.nodeValue.trim())out.push({t:'p',h:esc(n.nodeValue)});continue}if(n.nodeType!==1)continue;const g=n.tagName;
+ if(g==='UL'||g==='OL'){for(const li of n.children)out.push({t:'li',h:cleanInline(li)});continue}
+ out.push({t:g==='H1'?'title':g==='H2'?'h1':/^H[3-6]$/.test(g)?'h2':g==='BLOCKQUOTE'?'quote':n.classList.contains('ds')?'sub':'p',h:cleanInline(n)})}return out}
+function mdToBlocks(txt,noTitle){const out=[];let para=[];const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|\W)\*(.+?)\*(?=\W|$)/g,'$1<i>$2</i>');
+ const fl=()=>{if(para.length){out.push({t:'p',h:inl(para.join(' '))});para=[]}};
+ for(const raw of txt.split(/\r?\n/)){const l=raw.trim();let m;if(!l){fl();continue}
+  if(m=l.match(/^(#{1,6})\s+(.*)/)){fl();const n=m[1].length;out.push({t:n===1&&!noTitle&&!out.some(b=>b.t==='title')?'title':n<=2?'h1':'h2',h:inl(m[2])});continue}
+  if(m=l.match(/^([-*+•]|\d+[.)])\s+(.*)/)){fl();out.push({t:'li',h:inl(m[2])});continue}
+  if(m=l.match(/^>\s?(.*)/)){fl();out.push({t:'quote',h:inl(m[1])});continue}para.push(l)}fl();return out}
+function renderDoc(){const pg=$('#page'),c=docColors(P.theme);
+ Object.entries({'--a':c.a,'--fg':c.fg,'--mu':c.mu,'--sf':c.sf,'--hf':fontCSS(P.theme.head),'--bf':fontCSS(P.theme.font),'--fs':P.fs||1}).forEach(([k,v])=>pg.style.setProperty(k,v));
+ pg.innerHTML=blocksToHTML(P.blocks)}
+const syncDoc=()=>{if(P?.type!=='doc')return;P.blocks=htmlToBlocks($('#page'));commit({render:false})};
+let docRange=null;
+document.addEventListener('selectionchange',()=>{const s=getSelection();if(s.rangeCount&&$('#page').contains(s.anchorNode))docRange=s.getRangeAt(0).cloneRange()});
+function blockAt(){let n=getSelection().anchorNode;const pg=$('#page');while(n&&n.parentNode!==pg)n=n.parentNode;return n&&n.nodeType===1?n:null}
+function docCmd(a,v){const pg=$('#page');pg.focus();if(docRange){const s=getSelection();s.removeAllRanges();s.addRange(docRange)}
+ if(a==='block'){document.execCommand('formatBlock',false,v==='sub'?'<p>':'<'+v+'>');const n=blockAt();n&&n.classList.toggle('ds',v==='sub')}
+ else if(a==='list')document.execCommand('insertUnorderedList');else if(a==='quote')document.execCommand('formatBlock',false,'<blockquote>');else document.execCommand(a);syncDoc()}
+
+/* ---------- UI rendering ---------- */
+function renderAll(){$('#pname').value=P?.name||'';renderProjects();renderEditor()}
+function renderProjects(){const q=$('#search').value.toLowerCase();const list=[...projects].sort((a,b)=>b.updated-a.updated).filter(p=>!q||p.name.toLowerCase().includes(q));
+ $('#plist').innerHTML=list.map(p=>`<div class="pi${p===P?' on':''}" data-id="${p.id}"><span>${p.type==='slides'?'▭':'≡'}</span><div class="nm">${esc(p.name)}<small>${p.type==='slides'?(p.slides?.length||0)+' slides':'Doc'} · ${ago(p.updated)}</small></div><div class="act"><button data-pa="dup" title="Duplicate">⧉</button><button data-pa="del" title="Delete">🗑</button></div></div>`).join('')||'<p class="mut" style="padding:10px">No projects yet.</p>'}
+function renderToolbar(){const tb=$('#tb');if(!P){tb.innerHTML='';return}
+ tb.innerHTML=P.type==='slides'?`<select data-a="addSlide"><option value="">＋ Slide ▾</option>${Object.entries(NEWSLIDES).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select><button data-a="addText">＋ Text</button><select data-a="addShape"><option value="">＋ Shape ▾</option>${Object.entries(SHAPES).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('')}</select><button data-a="addImg">＋ Image</button><span class="sepv"></span><button data-a="dupSlide">Duplicate</button><button data-a="delSlide" class="danger">Delete slide</button><span class="sepv"></span><button data-a="redesign" title="Re-layout every slide (undoable)">✦ Redesign</button><span class="sp"></span><span class="mut">Double-click text to edit · drag · corner resizes</span>`
+ :`<select data-a="block"><option value="">Style ▾</option><option value="h1">Title</option><option value="sub">Subtitle</option><option value="h2">Heading 1</option><option value="h3">Heading 2</option><option value="p">Paragraph</option><option value="blockquote">Callout</option></select><button data-a="bold"><b>B</b></button><button data-a="italic"><i>I</i></button><button data-a="underline"><u>U</u></button><button data-a="list">• List</button><button data-a="quote">❝ Callout</button>`}
+function renderExportMenu(){const m=$('#exMenu');const ex=DF.exporters.filter(x=>P&&x.types.includes(P.type));
+ m.innerHTML=ex.map(x=>`<button data-ex="${x.id}">${x.label}</button>`).join('')+'<button data-ex="json">Project backup (.json)</button>'+(DF.mods.io?'<div class="hint">Google: Drive → New → File upload → right-click → Open with Google Slides / Docs</div>':'<div class="hint">Add <b>docforge-io.js</b> (Part 2) next to this file for .pptx / .docx / PDF / PNG.</div>')}
+function renderMods(){$('#mods').innerHTML=[['io','Import/Export'],['shapes','Shape Studio'],['ai','AI']].map(([k,l])=>`${DF.mods[k]?'🟢':'⚪'} ${l}`).join(' · ')}
+function renderEditor(){renderToolbar();renderExportMenu();const sl=P&&P.type==='slides';$('#thumbs').hidden=!sl;$('#stage').hidden=!sl;$('#docWrap').hidden=!(P&&!sl);$('#empty').hidden=!!P;
+ if(P){if(sl){if(!P.slides.length)P.slides.push(slide([]));cs=Math.min(cs,P.slides.length-1);renderThumbs();renderSlide()}else renderDoc()}renderDesign()}
+function swRow(label,key,val,none,tgt=''){const t=P.theme,ta=tgt?` data-tgt="${tgt}"`:'';
+ return`<div class="row"><label>${label}</label>${['@accent','@accent2','@fg','@muted','@surface','@bg'].map(r=>`<button class="sw${val===r?' on':''}" data-sw="${key}" data-v="${r}"${ta} title="${r.slice(1)}" style="background:${col(r,t)}"></button>`).join('')}<input type="color" data-swc="${key}"${ta} value="#${hex(val?col(val,t):'#000000')}">${none?`<button class="sw none" data-sw="${key}" data-v=""${ta} title="None">∅</button>`:''}</div>`}
+function renderDesign(){const d=$('#design');if(!P){d.innerHTML='<p class="mut">Open or create a project.</p>';return}const t=P.theme;
+ let h=`<div class="sec"><h4>Theme</h4><div class="tg">${Object.entries(THEMES).map(([k,v])=>`<div class="tc${t.key===k?' on':''}" data-th="${k}" style="background:${v.bg};color:${v.fg};font-family:${fontCSS(v.head)}"><b>${v.name}</b><div style="margin-top:4px"><i style="background:${v.accent}"></i><i style="background:${v.accent2}"></i><i style="background:${v.surface}"></i></div></div>`).join('')}</div></div>
+ <div class="sec"><h4>Colors & fonts</h4><div class="row">${Object.keys(LBL).map(k=>`<label class="mut" style="width:auto;display:flex;gap:4px;align-items:center"><input type="color" data-tc="${k}" value="#${hex(t[k])}">${LBL[k]}</label>`).join('')}</div>
+ ${['head','font'].map(k=>`<div class="row"><label>${k==='head'?'Headings':'Body'}</label><select data-font="${k}">${FONTS.map(f=>`<option${f===t[k]?' selected':''}>${f}</option>`).join('')}</select></div>`).join('')}</div>`;
+ if(P.type==='slides'){const e=selEl();
+  if(e){h+=`<div class="sec"><h4>Selected ${e.k==='img'?'image':e.k}</h4>
+  <div class="row"><label>X / Y</label><input class="n" type="number" data-p="x" value="${Math.round(e.x)}"><input class="n" type="number" data-p="y" value="${Math.round(e.y)}"></div>
+  <div class="row"><label>W / H</label><input class="n" type="number" data-p="w" value="${Math.round(e.w)}"><input class="n" type="number" data-p="h" value="${Math.round(e.h)}"></div>`;
+  if(e.k!=='img')h+=`<div class="row"><label>Text</label><input class="n" type="number" data-p="sz" value="${e.sz||20}"><button data-tog="b" class="${e.b?'on':''}"><b>B</b></button><button data-tog="i" class="${e.i?'on':''}"><i>I</i></button><button data-tog="bul" class="${e.bul?'on':''}">• List</button></div>
+  <div class="row"><label>Align</label>${[['al','l','⯇'],['al','c','≡'],['al','r','⯈'],['va','t','⤒'],['va','m','↕'],['va','b','⤓']].map(([k,v,s])=>`<button data-set="${k}:${v}" class="${(e[k]||(k==='va'&&e.k==='shape'?'m':k==='va'?'t':'l'))===v?'on':''}">${s}</button>`).join('')}</div>${swRow('Text color','c',e.c||'@fg')}`;
+  if(e.k==='shape')h+=`<div class="row"><label>Shape</label><select data-p="s">${Object.entries(SHAPES).map(([k,v])=>`<option value="${k}"${k===e.s?' selected':''}>${v.n}</option>`).join('')}</select></div>${swRow('Fill','fill',e.fill,1)}${swRow('Outline','ln',e.ln,1)}<div class="row"><label>Outline w</label><input class="n" type="number" min="0" data-p="lw" value="${e.lw||0}"></div>`;
+  h+=`<div class="row"><label>Opacity</label><input type="range" min="0" max="1" step=".05" data-p="op" value="${e.op??1}" style="flex:1"></div>
+  <div class="row"><button data-act="front">Front</button><button data-act="back">Back</button><button data-act="dupEl">Duplicate</button><button data-act="delEl" class="danger">Delete</button></div></div>`}
+  else h+=`<div class="sec"><h4>Slide ${cs+1}</h4>${swRow('Background','bg',P.slides[cs]?.bg||'@bg',0,'slide')}<p class="mut">Click an element to edit it.</p></div>`}
+ else h+=`<div class="sec"><h4>Document</h4><div class="row"><label>Text size</label><input type="range" min=".8" max="1.4" step=".05" data-docfs value="${P.fs||1}" style="flex:1"></div></div>`;
+ d.innerHTML=h}
+
+/* ---------- chat (AI module plugs in here) ---------- */
+function msg(text,who='b',actions){const d=document.createElement('div');d.className='m '+who;d.textContent=text;
+ if(actions){const r=document.createElement('div');r.className='acts';actions.forEach(([l,f])=>{const b=document.createElement('button');b.textContent=l;b.onclick=f;r.appendChild(b)});d.appendChild(r)}
+ $('#msgs').appendChild(d);$('#msgs').scrollTop=1e9;return d}
+const bot=(t,a)=>msg(t,'b',a);
+async function send(){const q=$('#q'),v=q.value.trim();if(!v)return;q.value='';msg(v,'u');
+ if(DF.ai?.handle){try{await DF.ai.handle(v)}catch(e){console.error(e);bot('⚠ '+(e.message||e))}}
+ else bot('The AI module (docforge-ai.js, Part 4) isn’t loaded yet. You can still design by hand: “＋ Slide ▾” for layouts, the 🎨 Design tab for themes and colors, and double-click any text to edit it.')}
+const CHIPS=['8-slide pitch deck for a coffee subscription startup, dark','Lesson on photosynthesis for 8th graders, playful','Project plan document for a community garden','Add a slide about pricing','Make it elegant','Gold badge that says NEW, with shadow'];
+
+/* ---------- import (core: json, md/txt, images; Part 2 adds more) ---------- */
+async function importFiles(files){for(const f of files){try{await importFile(f)}catch(e){console.error(e);bot('⚠ Could not import '+f.name+': '+(e.message||e))}}}
+async function importFile(f){const n=f.name.toLowerCase(),base=f.name.replace(/\.[^.]+$/,'');
+ const ext=DF.importers.find(i=>i.test(f));if(ext)return ext.run(f);
+ if(n.endsWith('.json')){const o=JSON.parse(await f.text());for(const p of[].concat(o)){if(!p.type)throw new Error('Not a DocForge project');p.id=uid();p.updated=Date.now();addProject(p)}return bot('✅ Imported '+f.name)}
+ if(/\.(md|txt|markdown)$/.test(n)){const p=newProject('doc',base,'corporate');p.blocks=mdToBlocks(await f.text());return addProject(p,'✅ Imported '+f.name+' as a document')}
+ if(/^image\//.test(f.type)){let src=await readURL(f);const im=await loadImg(src);let w=im.naturalWidth||400,h=im.naturalHeight||300;
+  if(!/^data:image\/(png|jpeg)/.test(src)||Math.max(w,h)>1800){const k=Math.min(1,1800/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);src=c.toDataURL(/jpeg/.test(src)?'image/jpeg':'image/png',.9);w=c.width;h=c.height}
+  return addImageEl(src,w,h)}
+ throw new Error(DF.mods.io?'Unsupported file type':'This file type needs docforge-io.js (Part 2)')}
+
+/* ---------- present ---------- */
+function present(){if(!P||P.type!=='slides')return toast('Present works with slides');const ov=$('#present');let i=cs;
+ const show=()=>{ov.innerHTML='';const d=slideEl(P.slides[i],P.theme),k=Math.min(innerWidth/W,innerHeight/H);d.style.transform=`scale(${k})`;d.style.left=(innerWidth-W*k)/2+'px';d.style.top=(innerHeight-H*k)/2+'px';ov.appendChild(d)};
+ const close=()=>{ov.hidden=true;removeEventListener('keydown',key,true);document.onfullscreenchange=null;if(document.fullscreenElement)document.exitFullscreen()};
+ const key=e=>{e.preventDefault();e.stopPropagation();if(['ArrowRight',' ','PageDown','Enter'].includes(e.key)&&i<P.slides.length-1){i++;show()}else if(['ArrowLeft','PageUp'].includes(e.key)&&i>0){i--;show()}else if(e.key==='Escape')close()};
+ ov.hidden=false;show();addEventListener('keydown',key,true);ov.onclick=e=>{if(e.clientX<innerWidth/3)i=Math.max(0,i-1);else if(++i>=P.slides.length)return close();show()};
+ ov.requestFullscreen?.().then(()=>{document.onfullscreenchange=()=>{if(!document.fullscreenElement)close()}}).catch(()=>{})}
+
+/* ---------- events ---------- */
+$('#nSlides').onclick=()=>{const p=newProject('slides','Untitled deck');p.slides=[sTitle('Untitled deck','Subtitle',p.theme)];addProject(p)};
+$('#nDoc').onclick=()=>{const p=newProject('doc','Untitled document','corporate');p.blocks=[{t:'title',h:'Untitled document'},{t:'p',h:'Start writing…'}];addProject(p)};
+$('#search').oninput=renderProjects;
+$('#plist').onclick=e=>{const it=e.target.closest('.pi');if(!it)return;const b=e.target.closest('[data-pa]'),id=it.dataset.id;
+ if(!b)return P?.id!==id&&openProject(id);
+ if(b.dataset.pa==='dup')return duplicateProject(id);
+ if(b.dataset.confirm)return deleteProject(id);b.dataset.confirm=1;b.textContent='Sure?';setTimeout(()=>{if(b.isConnected){delete b.dataset.confirm;b.textContent='🗑'}},2500)};
+$('#pname').oninput=debounce(()=>{if(!P)return;P.name=$('#pname').value.trim()||'Untitled';commit({render:false})},400);
+$('#bUndo').onclick=doUndo;$('#bRedo').onclick=doRedo;
+$('#bImport').onclick=()=>$('#file').click();$('#file').onchange=e=>{importFiles([...e.target.files]);e.target.value=''};
+$('#imgFile').onchange=e=>{importFiles([...e.target.files]);e.target.value=''};
+$('#bShape').onclick=()=>DF.shapes?DF.shapes.open():toast('Shape Studio arrives in Part 3 (docforge-shapes.js)');
+$('#bPresent').onclick=present;
+$('#bExport').onclick=e=>{e.stopPropagation();$('#exMenu').classList.toggle('open')};
+document.addEventListener('click',e=>{if(!e.target.closest('.dd'))$('#exMenu').classList.remove('open')});
+$('#exMenu').onclick=async e=>{const b=e.target.closest('[data-ex]');if(!b||!P)return;$('#exMenu').classList.remove('open');await saveNow();
+ if(b.dataset.ex==='json')return download(new Blob([JSON.stringify(P)],{type:'application/json'}),safeName(P.name)+'.docforge.json');
+ const x=DF.exporters.find(x=>x.id===b.dataset.ex);try{toast('Exporting…');await x.run(P)}catch(err){console.error(err);bot('⚠ Export failed: '+(err.message||err))}};
+document.querySelector('.tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(!b)return;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));$('#chat').hidden=b.dataset.tab!=='chat';$('#design').hidden=b.dataset.tab!=='design'};
+$('#send').onclick=send;$('#q').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
+$('#chips').innerHTML=CHIPS.map(c=>`<button class="chip">${esc(c)}</button>`).join('');
+$('#chips').onclick=e=>{const b=e.target.closest('.chip');if(b){$('#q').value=b.textContent;$('#q').focus()}};
+
+// toolbar
+$('#tb').addEventListener('mousedown',e=>{if(P?.type==='doc'&&e.target.closest('button'))e.preventDefault()});
+$('#tb').addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b||!P)return;const a=b.dataset.a;
+ if(P.type==='doc')return docCmd(a);
+ ({addText:()=>addTextEl(),addImg:()=>$('#imgFile').click(),dupSlide,delSlide:()=>delSlide(),redesign})[a]?.()});
+$('#tb').addEventListener('change',e=>{const s=e.target;if(!s.dataset.a||!s.value||!P)return;const v=s.value;s.value='';
+ if(s.dataset.a==='addSlide')addSlide(v);else if(s.dataset.a==='addShape')addShapeEl(v);else if(s.dataset.a==='block')docCmd('block',v)});
+
+// doc page
+$('#page').addEventListener('input',debounce(syncDoc,400));
+$('#page').addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))});
+try{document.execCommand('defaultParagraphSeparator',false,'p')}catch(e){}
+
+// slide canvas: select, drag, resize
+$('#scaler').addEventListener('pointerdown',ev=>{if(!P||P.type!=='slides'||ev.button)return;
+ if(ev.target.closest('[contenteditable="true"]'))return;
+ if(document.activeElement?.isContentEditable&&$('#scaler').contains(document.activeElement)){document.activeElement.blur();return}
+ let n=ev.target.closest('.el');if(!n){if(sel){sel=null;markSel();renderDesign()}return}
+ const e=P.slides[cs].els.find(x=>x.id===n.dataset.id);if(!e)return;
+ if(sel!==e.id){sel=e.id;markSel();renderDesign()}
+ ev.preventDefault();const rs=ev.target.classList.contains('h'),sx=ev.clientX,sy=ev.clientY,o={x:e.x,y:e.y,w:e.w,h:e.h},ar=o.w/o.h;let moved=false;
+ const mv=m=>{const dx=(m.clientX-sx)/scale,dy=(m.clientY-sy)/scale;if(!moved&&Math.abs(dx)+Math.abs(dy)<2)return;moved=true;
+  if(rs){e.w=Math.max(8,Math.round(o.w+dx));e.h=Math.max(4,Math.round(m.shiftKey||e.k==='img'?e.w/ar:o.h+dy));const nn=elNode(e,P.theme);n.replaceWith(nn);n=nn;markSel()}
+  else{e.x=Math.round(o.x+dx);e.y=Math.round(o.y+dy);place(n,e)}};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);if(moved){commit({render:false});renderDesign()}};
+ addEventListener('pointermove',mv);addEventListener('pointerup',up)});
+$('#scaler').addEventListener('dblclick',ev=>{const n=ev.target.closest('.el');if(!n)return;const e=P.slides[cs].els.find(x=>x.id===n.dataset.id);if(!e||e.k==='img')return;
+ let tx=n.querySelector('.tx');if(!tx){tx=textNode({...e,text:''},P.theme);n.appendChild(tx)}
+ tx.textContent=e.text||'';tx.contentEditable='true';tx.focus();const r=document.createRange();r.selectNodeContents(tx);const s=getSelection();s.removeAllRanges();s.addRange(r);
+ tx.addEventListener('keydown',k=>{k.stopPropagation();if(k.key==='Escape')tx.blur()});
+ tx.addEventListener('blur',()=>{e.text=tx.innerText.replace(/\n$/,'');tx.contentEditable='false';commit({render:false});renderSlide()},{once:true})});
+new ResizeObserver(fit).observe($('#stage'));
+
+// design panel
+$('#design').addEventListener('click',ev=>{const t=ev.target.closest('[data-th],[data-sw],[data-tog],[data-set],[data-act]');if(!t||!P)return;const e=selEl();
+ if(t.dataset.th)return applyTheme(t.dataset.th);
+ if(t.dataset.sw!==undefined){const k=t.dataset.sw,v=t.dataset.v||null;if(t.dataset.tgt==='slide')P.slides[cs].bg=v||'@bg';else if(e){e[k]=v;if(k==='ln'&&v&&!e.lw)e.lw=2}}
+ else if(t.dataset.tog&&e)e[t.dataset.tog]=e[t.dataset.tog]?0:1;
+ else if(t.dataset.set&&e){const[k,v]=t.dataset.set.split(':');e[k]=v}
+ else if(t.dataset.act)return({front:()=>layer(1),back:()=>layer(0),dupEl,delEl})[t.dataset.act]();
+ commit({render:false});renderSlide();renderDesign()});
+$('#design').addEventListener('input',ev=>{const t=ev.target,e=selEl();if(!P)return;
+ if(t.dataset.tc)P.theme[t.dataset.tc]=t.value;else if(t.dataset.font)P.theme[t.dataset.font]=t.value;
+ else if(t.dataset.docfs!==undefined)P.fs=+t.value;
+ else if(t.dataset.swc){if(t.dataset.tgt==='slide')P.slides[cs].bg=t.value;else if(e)e[t.dataset.swc]=t.value}
+ else if(t.dataset.p&&e)e[t.dataset.p]=t.type==='number'||t.type==='range'?+t.value:t.value;
+ P.type==='slides'?renderSlide():renderDoc()});
+$('#design').addEventListener('change',()=>{if(!P)return;commit({render:false});if(P.type==='slides')renderThumbs()});
+
+// keyboard
+const nudgeCommit=debounce(()=>{commit({render:false});renderDesign()},400);
+addEventListener('keydown',ev=>{const a=document.activeElement,editing=a&&(/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)||a.isContentEditable);if(editing||!$('#present').hidden||document.querySelector('.modal:not([hidden])'))return;
+ const mod=ev.ctrlKey||ev.metaKey,k=ev.key.toLowerCase();
+ if(mod&&k==='z'){ev.preventDefault();return ev.shiftKey?doRedo():doUndo()}if(mod&&k==='y'){ev.preventDefault();return doRedo()}
+ if(!P||P.type!=='slides')return;const e=selEl();
+ if(e&&(k==='delete'||k==='backspace')){ev.preventDefault();return delEl()}
+ if(e&&mod&&k==='d'){ev.preventDefault();return dupEl()}
+ if(e&&k.startsWith('arrow')){ev.preventDefault();const d=ev.shiftKey?10:1;if(k==='arrowleft')e.x-=d;if(k==='arrowright')e.x+=d;if(k==='arrowup')e.y-=d;if(k==='arrowdown')e.y+=d;const n=$(`#scaler [data-id="${e.id}"]`);n&&place(n,e);return nudgeCommit()}
+ if(k==='escape'&&sel){sel=null;markSel();return renderDesign()}
+ if(!e&&/^(arrowdown|pagedown)$/.test(k)&&cs<P.slides.length-1)goSlide(cs+1);if(!e&&/^(arrowup|pageup)$/.test(k)&&cs>0)goSlide(cs-1)});
+
+// drag & drop files anywhere
+addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()});
+addEventListener('drop',e=>{if(e.dataTransfer.files.length){e.preventDefault();importFiles([...e.dataTransfer.files])}});
+addEventListener('visibilitychange',()=>{if(document.hidden)saveNow()});
+addEventListener('beforeunload',saveNow);
+
+/* ---------- public API for add-on modules ---------- */
+Object.assign(DF,{W,H,THEMES,FONTS,SHAPES,shapeD,scalePath,col,hex,lum,mix,esc,uid,cap,strip,docColors,fontCSS,fontOf,download,toast,loadImg,readURL,safeName,
+ newProject,addProject,openProject,commit,saveNow,bot,msg,T_,S_,slide,deco,LAY,sTitle,sAgenda,sClose,buildDeck,buildDoc,secsToBlocks,normSecs,pickLayout,extractSecs,
+ makeSlide,addSlide,delSlide,dupSlide,moveSlide,goSlide,redesign,addTextEl,addShapeEl,addImageEl,delEl,applyTheme,setThemeColor,slideEl,blocksToHTML,mdToBlocks,cleanInline,present,
+ renderAll,renderDesign,renderEditor,renderProjects,refresh:()=>{renderMods();renderExportMenu();renderToolbar()}});
+Object.defineProperties(DF,{P:{get:()=>P},projects:{get:()=>projects},cs:{get:()=>cs,set:v=>{cs=v}},sel:{get:()=>sel,set:v=>{sel=v}}});
+
+/* ---------- boot ---------- */
+(async function init(){
+ await DB.open();projects=await DB.all();
+ if(!projects.length){const p=newProject('slides','Welcome to DocForge');
+  p.slides=buildDeck('Welcome to DocForge','Offline slides & docs designer',[
+   {t:'Design by hand or by prompt',p:'Describe a deck in the Assistant, or build it yourself.',b:['＋ Slide ▾ inserts ready-made layouts','Drag to move, corner to resize','Double-click any text to edit']},
+   {t:'Make it yours',p:'',b:['10 themes in the 🎨 Design tab','Theme colors update every slide','Redesign re-lays out the whole deck']},
+   {t:'Export to Google',p:'',b:['.pptx → Google Slides','.docx → Google Docs','Transparent PNG shapes']},
+   {t:'Everything stays local',p:'Projects auto-save in this browser. Nothing is uploaded, and Ctrl+Z undoes any change.',b:[]}],p.theme);
+  projects=[p];DB.put(p)}
+ const last=lsGet('df-last');openProject(projects.find(p=>p.id===last)?.id||[...projects].sort((a,b)=>b.updated-a.updated)[0].id,true);
+ renderMods();bot('👋 Hi! I’m DocForge. Pick a project on the left or start a new one. Add-on modules load automatically when they’re in the same folder.');
+ // load optional modules in order (missing files are ignored)
+ for(const[k,src]of[['io','docforge-io.js'],['shapes','docforge-shapes.js'],['ai','docforge-ai.js']]){
+  await new Promise(r=>{const s=document.createElement('script');s.src=src;s.onload=()=>{DF.mods[k]=true;DF.refresh();r()};s.onerror=()=>{s.remove();r()};document.body.appendChild(s)})}
+})();
+</script>
+</body>
+</html>
