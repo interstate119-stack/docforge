@@ -1,7 +1,8 @@
-/* DocForge Part 4: AI. Built-in design engine plus optional local LLM (in-browser .gguf via wllama, or Ollama). Requires Part 1.
-   - Engine loads from ./engine/esm/ if present, otherwise from jsDelivr. The model always stays on your disk.
-   - Small-model friendly: the model first lists section titles, then writes each section separately.
-   - Edits like "add some modern design elements" swap slide decorations instead of creating a new deck. */
+/* DocForge Part 4: AI. Built-in design engine plus optional AI writers:
+   - Local model file (.gguf via wllama, runs in the tab; engine from ./engine/esm/ or jsDelivr)
+   - Ollama app on this computer
+   - Online model via API key (Gemini, OpenRouter, Groq, OpenAI, Anthropic, or any OpenAI-compatible URL)
+   Small local models write one section at a time; online models write the whole outline in one pass. */
 (()=>{'use strict';
 const D=window.DF;if(!D)return;
 const{esc,cap,THEMES}=D;
@@ -111,15 +112,66 @@ function parseOutline(text){let title='';const secs=[];let cur=null;
   else{if(!cur){cur={t:'Overview',p:'',b:[]};secs.push(cur)}cur.p+=(cur.p?' ':'')+l}}
  return{title,secs}}
 
-/* ================= Local LLM backends ================= */
-const CFG=Object.assign({mode:'builtin',engine:'./engine/esm/',url:'http://localhost:11434',model:'qwen2.5:1.5b',ctx:2048,gpu:false},(()=>{try{return JSON.parse(localStorage.getItem('df-ai')||'{}')}catch(e){return{}}})());
+/* ================= Settings ================= */
+const CFG=Object.assign({mode:'builtin',engine:'./engine/esm/',url:'http://localhost:11434',model:'qwen2.5:1.5b',ctx:2048,gpu:false,prov:'gemini',keys:{},models:{},customBase:''},(()=>{try{return JSON.parse(localStorage.getItem('df-ai')||'{}')}catch(e){return{}}})());
+CFG.keys=CFG.keys||{};CFG.models=CFG.models||{};
 const saveCfg=()=>{try{localStorage.setItem('df-ai',JSON.stringify(CFG))}catch(e){}};
 const useLLM=()=>CFG.mode!=='builtin';
 const KV={db:null,async open(){return this.db||(this.db=await new Promise((res,rej)=>{const r=indexedDB.open('docforge-ai',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
  async get(k){try{const db=await this.open();return await new Promise(r=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch(e){return null}},
  async set(k,v){try{(await this.open()).transaction('kv','readwrite').objectStore('kv').put(v,k)}catch(e){}}};
+
+/* ================= Online providers ================= */
+const PROV={
+ gemini:{name:'Google Gemini',label:'Google Gemini (free tier, no card)',base:'https://generativelanguage.googleapis.com/v1beta/openai',key:'https://aistudio.google.com/apikey',api:'openai'},
+ openrouter:{name:'OpenRouter',label:'OpenRouter (many models, some free)',base:'https://openrouter.ai/api/v1',key:'https://openrouter.ai/keys',api:'openai'},
+ groq:{name:'Groq',label:'Groq (very fast, free tier)',base:'https://api.groq.com/openai/v1',key:'https://console.groq.com/keys',api:'openai'},
+ openai:{name:'OpenAI',label:'OpenAI (paid)',base:'https://api.openai.com/v1',key:'https://platform.openai.com/api-keys',api:'openai'},
+ anthropic:{name:'Anthropic',label:'Anthropic Claude (paid)',base:'https://api.anthropic.com/v1',key:'https://console.anthropic.com/settings/keys',api:'anthropic'},
+ custom:{name:'Custom',label:'Custom (OpenAI-compatible URL)',base:'',key:'',api:'openai'}};
+const MODELS={};
+const prov=()=>PROV[CFG.prov]||PROV.gemini;
+const baseURL=()=>String(CFG.prov==='custom'?CFG.customBase:prov().base).trim().replace(/\/+$/,'');
+const apiKey=()=>CFG.keys[CFG.prov]||'';
+const omodel=()=>String(CFG.models[CFG.prov]||'').trim().replace(/^models\//,'');
+function hdrs(){const k=apiKey();return prov().api==='anthropic'
+ ?{'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}
+ :{'content-type':'application/json',...(k?{authorization:'Bearer '+k}:{})}}
+async function apiFetch(path,opt={}){if(!baseURL())throw new Error('Enter the provider’s base URL in 🧠 Engine.');let r;
+ try{r=await fetch(baseURL()+path,{...opt,headers:hdrs()})}
+ catch(e){throw new Error(`Couldn’t reach ${prov().name}. Check your internet connection. If it keeps failing, this provider may block requests from web pages; try OpenRouter instead.`)}
+ if(!r.ok){let t='',msg='';try{t=await r.text()}catch(_){}
+  try{const j=JSON.parse(t),x=Array.isArray(j)?j[0]:j;msg=x?.error?.message||x?.error||x?.message||''}catch(_){msg=t.slice(0,200)}
+  if(typeof msg!=='string')msg=JSON.stringify(msg).slice(0,200);
+  const e=new Error(r.status===401||r.status===403?`${prov().name} rejected the API key (${r.status}). Check it, or create a new one.`
+   :r.status===429?`Rate limit or free quota reached (429). Wait a minute, or pick another model.${msg?' '+msg:''}`
+   :r.status===404?`Not found (404). Click “Load models” and pick one from the list.${msg?' '+msg:''}`
+   :`${prov().name} error ${r.status}${msg?': '+msg:''}`);e.status=r.status;e.body=t;throw e}
+ return r}
+async function sse(r,onData){const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+ for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+  while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line.startsWith('data:'))continue;
+   const d=line.slice(5).trim();if(d==='[DONE]')return;let j;try{j=JSON.parse(d)}catch(_){continue}onData(j)}}}
+async function listModels(){const r=await apiFetch('/models'+(prov().api==='anthropic'?'?limit=100':''),{method:'GET'}),j=await r.json();
+ let ids=(j.data||j.models||[]).map(m=>String(m.id||m.name||'').replace(/^models\//,'')).filter(Boolean)
+  .filter(id=>!/(embed|tts|whisper|dall-e|image|audio|moderation|transcri|realtime|guard|rerank|speech|veo|imagen|aqa|computer-use|native-audio|live)/i.test(id));
+ const score=id=>(/:free$/.test(id)?-10:0)+(CFG.prov==='gemini'&&/flash/.test(id)&&!/lite/.test(id)?-4:0)+(/preview|exp/.test(id)?2:0);
+ ids=[...new Set(ids)].sort((a,b)=>score(a)-score(b)||a.localeCompare(b));MODELS[CFG.prov]=ids;return ids}
+async function onlineGen(messages,o){const model=omodel();
+ if(!apiKey()&&CFG.prov!=='custom')throw new Error('Paste your API key in 🧠 Engine first.');
+ if(!model)throw new Error('Pick a model in 🧠 Engine (click “Load models”).');
+ const maxT=Math.max(2048,(o.max_tokens||900)*3);let s='';
+ if(prov().api==='anthropic'){const sys=messages.filter(m=>m.role==='system').map(m=>m.content).join('\n\n'),msgs=messages.filter(m=>m.role!=='system');
+  const r=await apiFetch('/messages',{method:'POST',body:JSON.stringify({model,max_tokens:Math.min(maxT,8000),system:sys,messages:msgs,stream:true})});
+  await sse(r,d=>{if(d.type==='content_block_delta'&&d.delta?.text){s+=d.delta.text;o.onToken?.(s)}else if(d.type==='error')throw new Error(d.error?.message||'Stream error')});return s}
+ const body={model,messages,stream:true,max_tokens:maxT},send=()=>apiFetch('/chat/completions',{method:'POST',body:JSON.stringify(body)});let r;
+ try{r=await send()}catch(e){if(e.status===400&&/max_tokens|max_completion_tokens/i.test(e.body||'')){delete body.max_tokens;body.max_completion_tokens=maxT;r=await send()}else throw e}
+ await sse(r,d=>{if(d.error)throw new Error(d.error.message||'Stream error');const t=d.choices?.[0]?.delta?.content;if(typeof t==='string'&&t){s+=t;o.onToken?.(s)}});
+ return s}
+
+/* ================= Local model (wllama) and Ollama ================= */
 const G={w:null,loading:null,file:null,picked:null,name:''};
-const engName=()=>CFG.mode==='gguf'?(G.name||'local model').replace(/\.gguf$/i,''):CFG.mode==='ollama'?CFG.model:'Built-in';
+const engName=()=>CFG.mode==='gguf'?(G.name||'local model').replace(/\.gguf$/i,''):CFG.mode==='ollama'?CFG.model:CFG.mode==='online'?`${omodel()||'no model'} · ${prov().name}`:'Built-in';
 async function pickModel(){let f=null;
  if(window.showOpenFilePicker){try{const[h]=await showOpenFilePicker({types:[{description:'GGUF model',accept:{'application/octet-stream':['.gguf']}}]});await KV.set('model',h);f=await h.getFile()}catch(e){if(e.name==='AbortError')return}}
  if(!f)f=await new Promise(r=>{const i=document.createElement('input');i.type='file';i.accept='.gguf';i.onchange=()=>r(i.files[0]||null);i.click()});
@@ -159,9 +211,9 @@ async function ollamaGen(messages,o){let r;
  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
   while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(line)try{s+=JSON.parse(line).message?.content||'';o.onToken?.(s)}catch(_){}}}
  return s}
-async function generate(messages,o={}){if(CFG.mode==='gguf')return ggufGen(messages,o);if(CFG.mode==='ollama')return ollamaGen(messages,o);throw new Error('No model engine selected')}
+async function generate(messages,o={}){if(CFG.mode==='online')return onlineGen(messages,o);if(CFG.mode==='gguf')return ggufGen(messages,o);if(CFG.mode==='ollama')return ollamaGen(messages,o);throw new Error('No model engine selected')}
 
-/* ---------- small-model prompting: plan titles, then write one section at a time ---------- */
+/* ================= Prompting ================= */
 const PH=/<[^>]*>|\bmax(imum)? \d+ words\b|\bunder \d+ words\b/i;
 const CHATTY=/^(here|sure|okay|ok|certainly|these|the following|below|note)\b/i;
 const cleanLine=s=>s.replace(/\*\*|__|`/g,'').replace(/^\s*(?:[-*•]+|\d+[.):]|#+)\s*/,'').replace(/^(title|section|summary|text|sentence|bullet)\s*\d*\s*:\s*/i,'').replace(/^["'“]+|["'”]+$/g,'').trim();
@@ -174,6 +226,32 @@ function sectionOf(out,t){let p='',b=[];
  b=b.slice(0,5);
  if(!b.length&&p){const ss=p.match(/[^.!?]+[.!?]+/g)||[p];if(ss.length>2){b=ss.slice(1,4).map(s=>s.trim());p=ss[0].trim()}}
  return{t,p:p.slice(0,400),b}}
+function parseLLM(txt){let title='',sub='',cur=null;const secs=[],clean=s=>s.replace(/\*\*|__|`/g,'').replace(/^["']|["']$/g,'').trim();
+ for(const raw of String(txt).split(/\r?\n/)){const l=raw.trim();if(!l||PH.test(l))continue;let m;
+  if(m=l.match(/^\**title\**\s*:\s*(.+)/i)){title=clean(m[1]);continue}
+  if(m=l.match(/^\**subtitle\**\s*:\s*(.+)/i)){sub=clean(m[1]);continue}
+  if(m=l.match(/^(?:#{1,4}\s*|(?:slide|section)\s*\d+\s*[:.\-–]\s*)(.+)/i)){const t=clean(m[1]).replace(/^(?:slide|section)\s*\d+\s*[:.\-–]\s*/i,'');if(!title&&/^#\s/.test(l)){title=t;continue}cur={t,p:'',b:[]};secs.push(cur);continue}
+  if(m=l.match(/^\**(?:text|summary|description)\**\s*:\s*(.+)/i)){if(cur)cur.p+=(cur.p?' ':'')+clean(m[1]);continue}
+  if(m=l.match(/^(?:[-*•]|\d+[.)])\s+(.+)/)){if(!cur){cur={t:'Overview',p:'',b:[]};secs.push(cur)}cur.b.push(clean(m[1]));continue}
+  if(cur&&!CHATTY.test(l)&&!/^\(repeat/i.test(l))cur.p+=(cur.p?' ':'')+clean(l)}
+ secs.forEach(s=>{s.b=s.b.filter(Boolean).slice(0,6);if(s.p.length>500)s.p=s.p.slice(0,500)});
+ return{title,sub,secs:secs.filter(s=>s.t&&(s.p||s.b.length))}}
+const SYS_ONLINE=kind=>`You are DocForge, an expert writer of ${kind==='doc'?'documents':'slide presentations'}. Write specific, accurate, engaging content tailored to the request's audience, tone and purpose. ${kind==='doc'?'Each section has a 2-4 sentence paragraph plus 3-5 bullet points.':'Each slide has one short sentence plus 3-5 concise bullet points of under 12 words each.'}
+Reply with plain text only, no markdown bold and no commentary, in exactly this layout:
+TITLE: the title
+SUBTITLE: one short line
+## first section title
+TEXT: the paragraph or sentence
+- a bullet point
+- a bullet point
+- a bullet point
+Then repeat the ## block for every remaining section.`;
+async function onlineOutline(req,kind,n){const m=bot(`🌐 Writing with ${engName()}…`),t0=Date.now(),sec=()=>Math.round((Date.now()-t0)/1000);
+ try{const out=await generate([{role:'system',content:SYS_ONLINE(kind)},{role:'user',content:`Request: ${req}\nWrite exactly ${n} section${n>1?'s':''}.`}],
+   {max_tokens:400+n*250,onToken:s=>{m.textContent=`🌐 Writing with ${engName()}… ${sec()} s · ${s.length} characters`}});
+  const o=parseLLM(out);if(!o.secs.length)throw new Error('The reply had no usable sections.');
+  m.textContent=`🌐 ${engName()} wrote ${o.secs.length} section${o.secs.length>1?'s':''} in ${sec()} s.`;return o}
+ catch(e){m.textContent='⚠ '+(e.message||e)+' Used the built-in engine instead.';return null}}
 async function llmOutline(topic,kind,n,l,ctx){const g=genreOf(l||topic.toLowerCase()),label=kind==='doc'?'document':g==='generic'?'presentation':GENRES[g].sub.toLowerCase(),about=ctx||topic;
  const m=bot(`🧠 Planning with ${engName()}…`),t0=Date.now(),sec=()=>Math.round((Date.now()-t0)/1000);
  try{let titles=[];
@@ -192,8 +270,12 @@ async function llmOutline(topic,kind,n,l,ctx){const g=genreOf(l||topic.toLowerCa
    secs.push(s)}
   m.textContent=`🧠 ${engName()} wrote ${secs.length} section${secs.length>1?'s':''} in ${sec()} s.`;return{secs}}
  catch(e){m.textContent='⚠ '+(e.message||e)+' Used the built-in engine instead.';return null}}
+/* online models get the full request in one pass; small local models go step by step */
+function writeOutline(topic,kind,n,l,req,ctx){
+ if(CFG.mode==='online')return onlineOutline(ctx?`${req} (new ${kind==='doc'?'section(s)':'slide(s)'} to add to an existing ${kind==='doc'?'document':'deck'} titled "${ctx}")`:req,kind,n);
+ return llmOutline(topic,kind,n,l,ctx)}
 async function chatAnswer(v){const m=bot('…');
- try{const out=await generate([{role:'system',content:'You are the assistant inside DocForge, an offline slides and docs designer. Answer briefly (under 120 words). If the user wants a deck or document, suggest phrasing like “make a deck about …”.'},{role:'user',content:v}],{max_tokens:300,onToken:s=>{m.textContent=s}});m.textContent=out.trim()||'(no answer)'}
+ try{const out=await generate([{role:'system',content:'You are the assistant inside DocForge, a slides and docs designer. Answer briefly (under 120 words). If the user wants a deck or document, suggest phrasing like “make a deck about …”.'},{role:'user',content:v}],{max_tokens:300,onToken:s=>{m.textContent=s}});m.textContent=out.trim()||'(no answer)'}
  catch(e){m.textContent='⚠ '+(e.message||e)}}
 
 /* ================= Create ================= */
@@ -205,13 +287,13 @@ async function create(v){let text=v.trim(),cmd=text;const lines=text.split('\n')
  if(multi){const o=parseOutline(text);title=o.title||'Untitled';secs=o.secs}
  else{const topic=topicOf(v);title=toTitle(topic);const total=n||8,count=kind==='slides'?Math.max(1,total-2-(total>=7?1:0)):(n||GENRES[g].s.length);
   sub=GENRES[g].sub+(kind==='doc'?' · '+new Date().toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):'');
-  if(useLLM()){const o=await llmOutline(topic,kind,count,l);if(o)secs=o.secs.slice(0,count)}
+  if(useLLM()){const o=await writeOutline(topic,kind,count,l,v);if(o){secs=o.secs.slice(0,count);if(o.title)title=o.title;if(o.sub)sub=o.sub}}
   if(!secs)secs=templateSecs(g,topic,count)}
  if(!secs.length)secs=[{t:'Overview',p:'',b:['Add your first point']}];
  const p=D.newProject(kind,title,tk);
  if(kind==='slides')p.slides=D.buildDeck(title,sub,D.normSecs(secs),p.theme,0,n?n>=7:secs.length>=4);else p.blocks=D.buildDoc(title,sub,secs);
  D.addProject(p);
- bot(`✅ Created “${title}”: ${kind==='slides'?p.slides.length+' slides':secs.length+' sections'}, ${p.theme.name} theme.${useLLM()?' Small models can get facts wrong, so check the content.':' (Template text. Pick a local model under 🧠 Engine for written content.)'}\nTry: “make it yellow”, “add some modern design elements”, “add a slide about pricing”, “redesign”, or Export ▸ ${kind==='slides'?'.pptx':'.docx'}.`)}
+ bot(`✅ Created “${title}”: ${kind==='slides'?p.slides.length+' slides':secs.length+' sections'}, ${p.theme.name} theme.${useLLM()?' AI can get facts wrong, so check the content.':' (Template text. Pick an AI engine under 🧠 Engine for written content.)'}\nTry: “make it yellow”, “add some modern design elements”, “add a slide about pricing”, “redesign”, or Export ▸ ${kind==='slides'?'.pptx':'.docx'}.`)}
 
 /* ================= Edits ================= */
 const DECOS=['blobs','dots','bar','neon','frame','line'],DNAME={blobs:'soft blob',dots:'playful dot',bar:'side bar',neon:'neon line',frame:'elegant frame',line:'minimal line'};
@@ -228,7 +310,7 @@ async function addSections(topic,cnt,l){const P=D.P,S=P.type==='slides',t=P.them
  if(S){const sp=k=>{P.slides.splice(D.cs+1,0,D.makeSlide(k));D.cs=D.cs+1;D.sel=null;D.commit();return`Added a${k==='agenda'?'n':''} ${k} slide.`};
   if(/\bagenda\b/.test(l))return sp('agenda');if(/\b(thank|closing|ending|final)\b/.test(l))return sp('closing');if(/\btitle slide\b/.test(l))return sp('title');if(/\b(blank|empty)\b/.test(l))return sp('blank')}
  topic=topic||'New Section';let secs=null;
- if(useLLM()){const o=await llmOutline(topic,P.type,cnt,l,P.name);if(o)secs=o.secs.slice(0,cnt)}
+ if(useLLM()){const o=await writeOutline(topic,P.type,cnt,l,`${cnt} ${P.type==='doc'?'section':'slide'}${cnt>1?'s':''} about ${topic}`,P.name);if(o)secs=o.secs.slice(0,cnt)}
  if(!secs)secs=cnt>1?templateSecs(genreOf(topic.toLowerCase()),topic,cnt):[topicSec(topic)];
  if(S){const force=/\bquote\b/.test(l)?'quote':/\b(two[- ]col\w*|comparison|compare|versus|vs)\b/.test(l)?'twocol':/\b(cards?|steps?)\b/.test(l)?'cards':/\bsplit\b/.test(l)?'split':null;
   const news=D.normSecs(secs).map((s,i)=>{const L=force||D.pickLayout(s,P.slides.length+i,P.v||0);if(L==='quote'&&!s.p)s.p=s.b.join('. ');if(L==='cards'){s.b=s.b.slice(0,3);while(s.b.length<3)s.b.push('Add a point')}return D.LAY[L](s,t)});
@@ -236,12 +318,12 @@ async function addSections(topic,cnt,l){const P=D.P,S=P.type==='slides',t=P.them
  P.blocks.push(...D.secsToBlocks(secs));D.commit();return`Added ${secs.length} section${secs.length>1?'s':''} about “${topic}”.`}
 async function rewrite(v,l){const P=D.P;if(P.type!=='slides')return'Rewriting works on slides. In docs, edit the text directly or say “add a section about …”.';
  const sl=P.slides[D.cs],s=D.extractSecs({type:'slides',slides:[{els:[]},sl]}).secs[0];if(!s)return'This slide has no text to rewrite.';let ns=null;
- if(useLLM()){const m=bot(`🧠 Rewriting slide ${D.cs+1}…`);
-  try{const out=await generate([{role:'system',content:'You rewrite presentation slides. Reply with only the new text: one short sentence, then 3 bullet points. Start each bullet with "- ".'},
-    {role:'user',content:`Instruction: ${v}\nSlide title: ${s.t}\nCurrent text: ${s.p}\n${s.b.map(b=>'- '+b).join('\n')}`}],{max_tokens:200});
-   ns=sectionOf(out,s.t);if(!ns.p&&!ns.b.length)ns=null;m.textContent=ns?'🧠 Done.':'⚠ The reply couldn’t be used.'}catch(e){m.textContent='⚠ '+(e.message||e)}}
+ if(useLLM()){const m=bot(`${CFG.mode==='online'?'🌐':'🧠'} Rewriting slide ${D.cs+1}…`);
+  try{const out=await generate([{role:'system',content:'You rewrite presentation slides. Reply with only the new text: one short sentence, then 3 to 5 bullet points. Start each bullet with "- ".'},
+    {role:'user',content:`Instruction: ${v}\nDeck: ${P.name}\nSlide title: ${s.t}\nCurrent text: ${s.p}\n${s.b.map(b=>'- '+b).join('\n')}`}],{max_tokens:250});
+   ns=sectionOf(out,s.t);if(!ns.p&&!ns.b.length)ns=null;m.textContent=ns?'✓ Done.':'⚠ The reply couldn’t be used.'}catch(e){m.textContent='⚠ '+(e.message||e)}}
  if(!ns&&/\b(shorten|condense|simplify|summari[sz]e|shorter|trim)\b/.test(l))ns={t:s.t,p:(s.p.match(/^[^.!?]+[.!?]/)||[s.p])[0],b:s.b.slice(0,3).map(b=>b.split(/[,;—–]/)[0].trim())};
- if(!ns)return useLLM()?'':'Rewriting needs a local model (🧠 Engine below). The built-in engine can still “shorten this slide”.';
+ if(!ns)return useLLM()?'':'Rewriting needs an AI engine (🧠 Engine below). The built-in engine can still “shorten this slide”.';
  const i=D.cs,imgs=sl.els.filter(e=>e.k==='img'),n2=D.normSecs([ns])[0];P.slides[i]=D.LAY[D.pickLayout(n2,i,P.v||0)](n2,P.theme);P.slides[i].els.push(...imgs);D.sel=null;D.commit();return`Rewrote slide ${i+1}.`}
 function convert(to){const P=D.P,o=D.extractSecs(P),np=D.newProject(to,`${P.name} (${to==='slides'?'slides':'doc'})`,P.theme.key);np.theme={...P.theme};
  if(to==='slides')np.slides=D.buildDeck(o.title,o.sub,D.normSecs(o.secs),np.theme);else np.blocks=D.buildDoc(o.title,o.sub,o.secs);D.addProject(np)}
@@ -299,7 +381,7 @@ const HELP=`Here’s what I can do:
 • Docs: “Write a project plan document for a community garden”
 • Paste notes or an outline (3+ lines) and I’ll design it
 • Edit: “make it yellow”, “make it elegant”, “add some modern design elements”, “remove decorations”, “background navy”, “font serif”, “add a slide about pricing”, “add 2 slides about risks”, “delete slide 3”, “move slide 2 to 5”, “duplicate slide”, “redesign”, “bigger text”, “add slide numbers”, “convert to doc”, “rename to Q3 Review”
-• With a local model: “rewrite this slide to be more persuasive”, or ask me anything
+• With an AI engine: “rewrite this slide to be more persuasive”, or ask me anything
 • Shapes: “gold badge that says NEW with shadow” opens Shape Studio
 • Export: “export pptx”, “export pdf”`;
 async function handle(v){const l=v.toLowerCase().trim(),words=l.split(/\s+/).length;
@@ -317,27 +399,44 @@ async function handle(v){const l=v.toLowerCase().trim(),words=l.split(/\s+/).len
  bot('I’m not sure what to do with that.\n\n'+HELP)}
 
 /* ================= Engine panel UI ================= */
-const css=document.createElement('style');css.textContent=`#ai-box{padding:6px 10px 10px;border-top:1px solid var(--line);font-size:12px}#ai-box summary{cursor:pointer;color:var(--mut);padding:2px 0}
-#ai-box .row{margin-top:6px}#ai-box .row>label{width:58px}#ai-stat{margin-top:6px;color:var(--mut);white-space:pre-wrap}#ai-stat.ok{color:#34d399}#ai-stat.err{color:#f87171}#ai-stat.load{color:#fbbf24}
+const css=document.createElement('style');css.textContent=`#ai-box{padding:6px 10px 10px;border-top:1px solid var(--line);font-size:12px;max-height:55vh;overflow:auto}#ai-box summary{cursor:pointer;color:var(--mut);padding:2px 0}
+#ai-box .row{margin-top:6px}#ai-box .row>label{width:58px}#ai-box a{color:var(--pri)}#ai-stat{margin-top:6px;color:var(--mut);white-space:pre-wrap}#ai-stat.ok{color:#34d399}#ai-stat.err{color:#f87171}#ai-stat.load{color:#fbbf24}
 .ai-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#666;margin-left:4px;vertical-align:middle}.ai-dot.ok{background:#34d399}.ai-dot.load{background:#fbbf24}.ai-dot.err{background:#f87171}`;
 document.head.appendChild(css);
 const slot=document.getElementById('aiSlot');
 slot.innerHTML=`<details id="ai-box"><summary>🧠 Engine: <b id="ai-eng"></b><span class="ai-dot" id="ai-dot"></span></summary>
- <div class="row"><select id="ai-mode" style="flex:1"><option value="builtin">Built-in (instant, no model)</option><option value="gguf">Local model file (.gguf, runs in this tab)</option><option value="ollama">Ollama app (localhost)</option></select></div>
+ <div class="row"><select id="ai-mode" style="flex:1"><option value="builtin">Built-in (instant, no model)</option><option value="gguf">Local model file (.gguf, runs in this tab)</option><option value="ollama">Ollama app (localhost)</option><option value="online">Online model (API key, strongest)</option></select></div>
  <div id="ai-gguf"><div class="row"><button id="ai-pick" class="pri">📂 Select model file…</button><button id="ai-load">Load now</button></div><div class="row mut" id="ai-file"></div>
   <div class="row"><label>Engine</label><input id="ai-engine" style="flex:1" title="Folder (or https URL) containing wllama's index.js and wasm/wllama.wasm"></div>
-  <div class="row"><label class="ck" style="width:auto;display:flex;gap:4px;align-items:center"><input type="checkbox" id="ai-gpu"> Use GPU if available (off = CPU only)</label></div></div>
+  <div class="row"><label class="ck" style="width:auto;display:flex;gap:4px;align-items:center"><input type="checkbox" id="ai-gpu"> Use GPU if available (off = CPU only)</label></div>
+  <div class="mut" style="margin-top:6px">For 8 GB RAM: Qwen2.5-1.5B-Instruct Q4_K_M (best) or 0.5B (fastest).</div></div>
  <div id="ai-oll"><div class="row"><input id="ai-url" style="flex:1"><input id="ai-model" style="width:118px"></div><div class="row"><button id="ai-test">Test connection</button></div></div>
+ <div id="ai-onl">
+  <div class="row"><select id="ai-prov" style="flex:1">${Object.entries(PROV).map(([k,p])=>`<option value="${k}">${p.label}</option>`).join('')}</select></div>
+  <div class="row" id="ai-baserow"><label>Base URL</label><input id="ai-base" style="flex:1" placeholder="https://…/v1"></div>
+  <div class="row"><label>API key</label><input id="ai-key" type="password" style="flex:1" autocomplete="off" spellcheck="false" placeholder="paste your key"><button id="ai-keyshow" title="Show or hide the key">👁</button></div>
+  <div class="row"><a id="ai-keylink" target="_blank" rel="noopener">Get a key ↗</a><span class="sp"></span><button id="ai-forget" class="danger">Forget key</button></div>
+  <div class="row"><label>Model</label><input id="ai-omodel" list="ai-mlist" style="flex:1" spellcheck="false" placeholder="click Load models"><datalist id="ai-mlist"></datalist></div>
+  <div class="row"><button id="ai-lmodels">Load models</button><button id="ai-otest">Test</button></div>
+  <div class="mut" style="margin-top:4px">Online mode sends your prompts and project text to the provider. Your key is saved only in this browser.</div></div>
  <div class="row" id="ai-ctxrow"><label>Context</label><select id="ai-ctx"><option>2048</option><option>4096</option><option>8192</option></select><span class="mut">tokens (lower = less RAM)</span></div>
- <div id="ai-stat"></div><div class="mut" style="margin-top:6px">For 8 GB RAM: Qwen2.5-1.5B-Instruct Q4_K_M (best) or 0.5B (fastest).</div></details>`;
+ <div id="ai-stat"></div></details>`;
 const $a=id=>document.getElementById('ai-'+id);
 function status(t,cls=''){const s=$a('stat');s.textContent=t;s.className=cls;$a('dot').className='ai-dot '+cls}
-function ui(){$a('mode').value=CFG.mode;$a('eng').textContent=engName();$a('gguf').hidden=CFG.mode!=='gguf';$a('oll').hidden=CFG.mode!=='ollama';$a('ctxrow').hidden=CFG.mode==='builtin';
+function fillModelList(){const dl=$a('mlist');dl.textContent='';for(const id of MODELS[CFG.prov]||[]){const o=document.createElement('option');o.value=id;dl.appendChild(o)}}
+function ui(){const md=CFG.mode;$a('mode').value=md;$a('eng').textContent=engName();
+ $a('gguf').hidden=md!=='gguf';$a('oll').hidden=md!=='ollama';$a('onl').hidden=md!=='online';$a('ctxrow').hidden=md==='builtin'||md==='online';
  $a('engine').value=CFG.engine;$a('gpu').checked=!!CFG.gpu;$a('url').value=CFG.url;$a('model').value=CFG.model;$a('ctx').value=String(CFG.ctx);
- $a('file').textContent=G.name?`Model: ${G.name}${G.w?' · loaded':''}`:'No model selected yet.'}
+ $a('file').textContent=G.name?`Model: ${G.name}${G.w?' · loaded':''}`:'No model selected yet.';
+ const p=prov();$a('prov').value=CFG.prov;$a('baserow').hidden=CFG.prov!=='custom';$a('base').value=CFG.customBase||'';
+ $a('key').value=apiKey();$a('keylink').hidden=!p.key;$a('keylink').href=p.key||'#';$a('keylink').textContent=`Get a ${p.name} key ↗`;
+ $a('omodel').value=CFG.models[CFG.prov]||'';fillModelList()}
 $a('mode').onchange=e=>{CFG.mode=e.target.value;saveCfg();ui();
  const ff=location.protocol==='file:';
- status(CFG.mode==='builtin'?'Built-in engine: instant template writing and full design and editing.':CFG.mode==='gguf'?'Select your .gguf file. It stays on your disk.'+(ff?' Note: pages opened by double-click often can’t run the engine. Use the web address (GitHub Pages) or the start script.':''):'Make sure the Ollama app is running, then Test connection.',CFG.mode==='gguf'&&ff?'err':'')};
+ status(CFG.mode==='builtin'?'Built-in engine: instant template writing and full design and editing.'
+  :CFG.mode==='gguf'?'Select your .gguf file. It stays on your disk.'+(ff?' Note: pages opened by double-click often can’t run the engine. Use the web address (GitHub Pages) or the start script.':'')
+  :CFG.mode==='online'?'Pick a provider, paste your API key, click “Load models”, then “Test”.'
+  :'Make sure the Ollama app is running, then Test connection.',CFG.mode==='gguf'&&ff?'err':'')};
 $a('pick').onclick=pickModel;
 $a('load').onclick=()=>ggufEnsure().then(ui).catch(()=>{});
 $a('engine').onchange=e=>{CFG.engine=e.target.value.trim()||'./engine/esm/';saveCfg();unload()};
@@ -348,9 +447,26 @@ $a('model').onchange=e=>{CFG.model=e.target.value.trim();saveCfg();ui()};
 $a('test').onclick=async()=>{status('Testing…','load');try{const r=await fetch(CFG.url.replace(/\/$/,'')+'/api/tags'),j=await r.json(),names=(j.models||[]).map(m=>m.name);
  status(names.length?`✓ Connected. Installed: ${names.join(', ')}${names.some(n=>n.startsWith(CFG.model))?'':`\n“${CFG.model}” not found: run  ollama pull ${CFG.model}`}`:`✓ Connected, but no models yet. Run: ollama pull ${CFG.model}`,'ok')}
  catch(e){status('⚠ Can’t reach Ollama. Start it, and if it’s running set OLLAMA_ORIGINS=* then restart it.','err')}};
-(async()=>{const nm=await KV.get('modelName');if(nm)G.name=nm;ui();if(CFG.mode==='gguf'&&nm)status(`Remembered model: ${nm}. It reloads automatically on your next request (Chrome may ask you to allow file access).`)})();
+$a('prov').onchange=e=>{CFG.prov=e.target.value;saveCfg();ui();status(apiKey()?`Using ${prov().name}. Click “Load models” if the list is empty.`:`Paste your ${prov().name} API key${prov().key?' (use the link to create one)':''}.`)};
+$a('base').onchange=e=>{CFG.customBase=e.target.value.trim();saveCfg()};
+$a('key').onchange=e=>{const k=e.target.value.trim();if(k)CFG.keys[CFG.prov]=k;else delete CFG.keys[CFG.prov];saveCfg();ui();if(k)status('Key saved in this browser. Now click “Load models”.')};
+$a('keyshow').onclick=()=>{const k=$a('key');k.type=k.type==='password'?'text':'password'};
+$a('forget').onclick=()=>{delete CFG.keys[CFG.prov];saveCfg();ui();status(`${prov().name} key removed from this browser.`)};
+$a('omodel').onchange=e=>{const v=e.target.value.trim();if(v)CFG.models[CFG.prov]=v;else delete CFG.models[CFG.prov];saveCfg();ui()};
+$a('lmodels').onclick=async()=>{status(`Loading ${prov().name} models…`,'load');
+ try{const ids=await listModels();if(!ids.length)throw new Error('The provider returned no usable models.');
+  if(!CFG.models[CFG.prov]||!ids.includes(omodel()))CFG.models[CFG.prov]=ids[0];saveCfg();ui();
+  status(`Found ${ids.length} models. Selected “${omodel()}”. Click the Model box to choose another${CFG.prov==='openrouter'?' (names ending in :free cost nothing)':''}.`,'ok')}
+ catch(e){status('⚠ '+(e.message||e),'err')}};
+$a('otest').onclick=async()=>{status(`Testing ${engName()}…`,'load');const t0=Date.now();
+ try{const out=await onlineGen([{role:'user',content:'Reply with only the word: ready'}],{max_tokens:20});
+  status(`✓ ${engName()} replied “${out.trim().slice(0,40)}” in ${((Date.now()-t0)/1000).toFixed(1)} s. You’re all set.`,'ok')}
+ catch(e){status('⚠ '+(e.message||e),'err')}};
+(async()=>{const nm=await KV.get('modelName');if(nm)G.name=nm;ui();
+ if(CFG.mode==='gguf'&&nm)status(`Remembered model: ${nm}. It reloads automatically on your next request (Chrome may ask you to allow file access).`);
+ if(CFG.mode==='online')status(apiKey()&&omodel()?`Online: ${engName()}.`:'Online mode: paste an API key and pick a model.')})();
 
 /* ================= Register ================= */
-D.ai={handle,generate,create,edit,decorate,llmOutline,templateSecs,topicOf,get config(){return CFG}};
-bot('🧠 AI module ready. Describe a deck or doc, paste notes, or type “help”. Open 🧠 Engine below to use a local model file.');
+D.ai={handle,generate,create,edit,decorate,llmOutline,onlineOutline,parseLLM,templateSecs,topicOf,get config(){return CFG}};
+bot('🧠 AI module ready. Describe a deck or doc, paste notes, or type “help”. Open 🧠 Engine below to choose an AI engine.');
 })();
