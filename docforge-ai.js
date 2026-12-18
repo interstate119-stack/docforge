@@ -1,6 +1,7 @@
 /* DocForge Part 4: AI. Built-in design engine plus optional local LLM (in-browser .gguf via wllama, or Ollama). Requires Part 1.
    - Engine loads from ./engine/esm/ if present, otherwise from jsDelivr. The model always stays on your disk.
-   - Fixes: "make it yellow"-style color commands; loading watchdog; default context 2048. */
+   - Small-model friendly: the model first lists section titles, then writes each section separately.
+   - Edits like "add some modern design elements" swap slide decorations instead of creating a new deck. */
 (()=>{'use strict';
 const D=window.DF;if(!D)return;
 const{esc,cap,THEMES}=D;
@@ -160,30 +161,36 @@ async function ollamaGen(messages,o){let r;
  return s}
 async function generate(messages,o={}){if(CFG.mode==='gguf')return ggufGen(messages,o);if(CFG.mode==='ollama')return ollamaGen(messages,o);throw new Error('No model engine selected')}
 
-/* ---------- prompting: simple line format that small models follow reliably ---------- */
-const SYS=kind=>`You are DocForge, an expert writer of ${kind==='doc'?'documents':'presentation slides'}. Write clear, specific, accurate content. Reply ONLY in this exact format with no other commentary:
-TITLE: <short title>
-SUBTITLE: <one short line>
-## <section title>
-TEXT: <${kind==='doc'?'2-4 sentences':'1-2 short sentences'}>
-- <point, max 12 words>
-- <point, max 12 words>
-- <point, max 12 words>
-Repeat the ## block for every section.`;
-function parseLLM(txt){let title='',sub='',cur=null;const secs=[],clean=s=>s.replace(/\*\*|__|`/g,'').replace(/^["']|["']$/g,'').trim();
- for(const raw of String(txt).split(/\r?\n/)){const l=raw.trim();if(!l)continue;let m;
-  if(m=l.match(/^\**title\**\s*:\s*(.+)/i)){title=clean(m[1]);continue}
-  if(m=l.match(/^\**subtitle\**\s*:\s*(.+)/i)){sub=clean(m[1]);continue}
-  if(m=l.match(/^(?:#{1,4}\s*|(?:slide|section)\s*\d+\s*[:.\-–]\s*)(.+)/i)){const t=clean(m[1]).replace(/^(?:slide|section)\s*\d+\s*[:.\-–]\s*/i,'');if(!title&&/^#\s/.test(l)){title=t;continue}cur={t,p:'',b:[]};secs.push(cur);continue}
-  if(m=l.match(/^\**(?:text|summary|description)\**\s*:\s*(.+)/i)){if(cur)cur.p+=(cur.p?' ':'')+clean(m[1]);continue}
-  if(m=l.match(/^(?:[-*•]|\d+[.)])\s+(.+)/)){if(!cur){cur={t:'Overview',p:'',b:[]};secs.push(cur)}cur.b.push(clean(m[1]));continue}
-  if(cur&&!/^(here|sure|okay|certainly)\b/i.test(l))cur.p+=(cur.p?' ':'')+clean(l)}
- secs.forEach(s=>{s.b=s.b.filter(Boolean).slice(0,6);if(s.p.length>500)s.p=s.p.slice(0,500)});
- return{title,sub,secs:secs.filter(s=>s.t&&(s.p||s.b.length))}}
-async function llmOutline(req,kind,n){const m=bot(`🧠 Writing with ${engName()}…`),t0=Date.now(),sec=()=>Math.round((Date.now()-t0)/1000);
- try{const out=await generate([{role:'system',content:SYS(kind)},{role:'user',content:`Write ${n} section${n>1?'s':''} for ${kind==='doc'?'a document':'a slide deck'}.\nRequest: ${req}`}],
-   {max_tokens:Math.min(3000,200+n*(kind==='doc'?190:120)),onToken:s=>{m.textContent=`🧠 Writing with ${engName()}… ${sec()} s · ${s.length} characters`}});
-  const o=parseLLM(out);if(!o.secs.length)throw new Error('The model’s reply had no usable sections.');m.textContent=`🧠 ${engName()} wrote ${o.secs.length} sections in ${sec()} s.`;return o}
+/* ---------- small-model prompting: plan titles, then write one section at a time ---------- */
+const PH=/<[^>]*>|\bmax(imum)? \d+ words\b|\bunder \d+ words\b/i;
+const CHATTY=/^(here|sure|okay|ok|certainly|these|the following|below|note)\b/i;
+const cleanLine=s=>s.replace(/\*\*|__|`/g,'').replace(/^\s*(?:[-*•]+|\d+[.):]|#+)\s*/,'').replace(/^(title|section|summary|text|sentence|bullet)\s*\d*\s*:\s*/i,'').replace(/^["'“]+|["'”]+$/g,'').trim();
+function listOf(out){const seen=new Set();return String(out).split(/\r?\n/).map(cleanLine).map(s=>s.replace(/[:.]+$/,'').trim())
+ .filter(s=>s&&s.length<=60&&!PH.test(s)&&!CHATTY.test(s)&&!seen.has(s.toLowerCase())&&seen.add(s.toLowerCase()))}
+function sectionOf(out,t){let p='',b=[];
+ for(const raw of String(out).split(/\r?\n/)){const l=raw.trim();if(!l||PH.test(l)||/^#/.test(l))continue;
+  if(/^(?:[-*•]|\d+[.)])\s+/.test(l)){const x=cleanLine(l);if(x)b.push(x)}
+  else if(!CHATTY.test(l)){const x=cleanLine(l);if(x&&x.toLowerCase()!==t.toLowerCase())p+=(p?' ':'')+x}}
+ b=b.slice(0,5);
+ if(!b.length&&p){const ss=p.match(/[^.!?]+[.!?]+/g)||[p];if(ss.length>2){b=ss.slice(1,4).map(s=>s.trim());p=ss[0].trim()}}
+ return{t,p:p.slice(0,400),b}}
+async function llmOutline(topic,kind,n,l,ctx){const g=genreOf(l||topic.toLowerCase()),label=kind==='doc'?'document':g==='generic'?'presentation':GENRES[g].sub.toLowerCase(),about=ctx||topic;
+ const m=bot(`🧠 Planning with ${engName()}…`),t0=Date.now(),sec=()=>Math.round((Date.now()-t0)/1000);
+ try{let titles=[];
+  if(n>1){const out=await generate([{role:'system',content:'You make outlines. Reply with only the list: one title per line. No numbers, no extra words.'},
+    {role:'user',content:`List ${n} short section titles (2 to 5 words each) for a ${label} about "${topic}"${ctx?` (part of "${ctx}")`:''}.`}],
+    {max_tokens:16*n+40,onToken:()=>{m.textContent=`🧠 Planning sections… ${sec()} s`}});
+   titles=listOf(out).slice(0,n)}
+  else titles=[toTitle(topic)];
+  if(titles.length<Math.min(2,n))titles=templateSecs(g,topic,n).map(s=>s.t);
+  const secs=[];
+  for(let i=0;i<titles.length;i++){const t=titles[i];m.textContent=`🧠 Writing ${i+1} of ${titles.length}: “${t}”… ${sec()} s`;
+   const out=await generate([{role:'system',content:'You write clear, specific, accurate content. Reply with only the requested text. No headings, no introduction.'},
+    {role:'user',content:`This is part of a ${label} about "${about}".\nSection: ${t}\nWrite ${kind==='doc'?'2 or 3 sentences':'one short sentence'} about this section. Then write 3 bullet points. Start each bullet with "- " and keep it under 12 words.`}],
+    {max_tokens:kind==='doc'?260:150,onToken:()=>{m.textContent=`🧠 Writing ${i+1} of ${titles.length}: “${t}”… ${sec()} s`}});
+   const s=sectionOf(out,t);if(!s.p&&!s.b.length)s.b=[`What ${t.toLowerCase()} means for ${about}`,'Key facts to know','Why it matters'];
+   secs.push(s)}
+  m.textContent=`🧠 ${engName()} wrote ${secs.length} section${secs.length>1?'s':''} in ${sec()} s.`;return{secs}}
  catch(e){m.textContent='⚠ '+(e.message||e)+' Used the built-in engine instead.';return null}}
 async function chatAnswer(v){const m=bot('…');
  try{const out=await generate([{role:'system',content:'You are the assistant inside DocForge, an offline slides and docs designer. Answer briefly (under 120 words). If the user wants a deck or document, suggest phrasing like “make a deck about …”.'},{role:'user',content:v}],{max_tokens:300,onToken:s=>{m.textContent=s}});m.textContent=out.trim()||'(no answer)'}
@@ -197,20 +204,31 @@ async function create(v){let text=v.trim(),cmd=text;const lines=text.split('\n')
  let title,sub='',secs;
  if(multi){const o=parseOutline(text);title=o.title||'Untitled';secs=o.secs}
  else{const topic=topicOf(v);title=toTitle(topic);const total=n||8,count=kind==='slides'?Math.max(1,total-2-(total>=7?1:0)):(n||GENRES[g].s.length);
-  if(useLLM()){const o=await llmOutline(v,kind,count);if(o){title=o.title||title;sub=o.sub||'';secs=o.secs.slice(0,count)}}
-  if(!secs){secs=templateSecs(g,topic,count);sub=GENRES[g].sub+(kind==='doc'?' · '+new Date().toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):'')}}
+  sub=GENRES[g].sub+(kind==='doc'?' · '+new Date().toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):'');
+  if(useLLM()){const o=await llmOutline(topic,kind,count,l);if(o)secs=o.secs.slice(0,count)}
+  if(!secs)secs=templateSecs(g,topic,count)}
  if(!secs.length)secs=[{t:'Overview',p:'',b:['Add your first point']}];
  const p=D.newProject(kind,title,tk);
  if(kind==='slides')p.slides=D.buildDeck(title,sub,D.normSecs(secs),p.theme,0,n?n>=7:secs.length>=4);else p.blocks=D.buildDoc(title,sub,secs);
  D.addProject(p);
- bot(`✅ Created “${title}”: ${kind==='slides'?p.slides.length+' slides':secs.length+' sections'}, ${p.theme.name} theme.${useLLM()?'':' (Template text. Pick a local model under 🧠 Engine for written content.)'}\nTry: “make it dark”, “add a slide about pricing”, “redesign”, or Export ▸ ${kind==='slides'?'.pptx':'.docx'}.`)}
+ bot(`✅ Created “${title}”: ${kind==='slides'?p.slides.length+' slides':secs.length+' sections'}, ${p.theme.name} theme.${useLLM()?' Small models can get facts wrong, so check the content.':' (Template text. Pick a local model under 🧠 Engine for written content.)'}\nTry: “make it yellow”, “add some modern design elements”, “add a slide about pricing”, “redesign”, or Export ▸ ${kind==='slides'?'.pptx':'.docx'}.`)}
 
 /* ================= Edits ================= */
+const DECOS=['blobs','dots','bar','neon','frame','line'],DNAME={blobs:'soft blob',dots:'playful dot',bar:'side bar',neon:'neon line',frame:'elegant frame',line:'minimal line'};
+function decorate(style,one,hexc){const P=D.P,t=P.theme,cur=t.deco||'none';
+ if(!style||(style===cur&&style!=='none'))style=DECOS[(DECOS.indexOf(cur)+1)%DECOS.length];
+ const sig=e=>[e.s,e.x,e.y,e.w,e.h].join('|'),old=new Set([...D.deco(t,'title'),...D.deco(t,'content')].map(sig)),nt={...t,deco:style},last=P.slides.length-1;
+ (one?[D.cs]:P.slides.map((_,i)=>i)).forEach(i=>{const s=P.slides[i];
+  s.els=s.els.filter(e=>e.tag!=='deco'&&!(e.k==='shape'&&!e.text&&old.has(sig(e))));
+  const add=D.deco(nt,i===0||i===last?'title':'content').map(e=>{e.tag='deco';if(hexc){if(e.fill)e.fill=e.fill==='@accent2'?D.mix(hexc,'#ffffff',.4):hexc;if(e.ln)e.ln=hexc}return e});
+  s.els.unshift(...add)});
+ if(!one)t.deco=style;D.sel=null;D.commit();
+ return style==='none'?`Removed the decorations${one?' from this slide':''}.`:`Added ${DNAME[style]} decorations to ${one?'this slide':'every slide'}. Say it again for a different style, or Ctrl+Z to undo.`}
 async function addSections(topic,cnt,l){const P=D.P,S=P.type==='slides',t=P.theme;
  if(S){const sp=k=>{P.slides.splice(D.cs+1,0,D.makeSlide(k));D.cs=D.cs+1;D.sel=null;D.commit();return`Added a${k==='agenda'?'n':''} ${k} slide.`};
   if(/\bagenda\b/.test(l))return sp('agenda');if(/\b(thank|closing|ending|final)\b/.test(l))return sp('closing');if(/\btitle slide\b/.test(l))return sp('title');if(/\b(blank|empty)\b/.test(l))return sp('blank')}
  topic=topic||'New Section';let secs=null;
- if(useLLM()){const o=await llmOutline(`${topic} (part of “${P.name}”)`,P.type,cnt);if(o)secs=o.secs.slice(0,cnt)}
+ if(useLLM()){const o=await llmOutline(topic,P.type,cnt,l,P.name);if(o)secs=o.secs.slice(0,cnt)}
  if(!secs)secs=cnt>1?templateSecs(genreOf(topic.toLowerCase()),topic,cnt):[topicSec(topic)];
  if(S){const force=/\bquote\b/.test(l)?'quote':/\b(two[- ]col\w*|comparison|compare|versus|vs)\b/.test(l)?'twocol':/\b(cards?|steps?)\b/.test(l)?'cards':/\bsplit\b/.test(l)?'split':null;
   const news=D.normSecs(secs).map((s,i)=>{const L=force||D.pickLayout(s,P.slides.length+i,P.v||0);if(L==='quote'&&!s.p)s.p=s.b.join('. ');if(L==='cards'){s.b=s.b.slice(0,3);while(s.b.length<3)s.b.push('Add a point')}return D.LAY[L](s,t)});
@@ -219,8 +237,9 @@ async function addSections(topic,cnt,l){const P=D.P,S=P.type==='slides',t=P.them
 async function rewrite(v,l){const P=D.P;if(P.type!=='slides')return'Rewriting works on slides. In docs, edit the text directly or say “add a section about …”.';
  const sl=P.slides[D.cs],s=D.extractSecs({type:'slides',slides:[{els:[]},sl]}).secs[0];if(!s)return'This slide has no text to rewrite.';let ns=null;
  if(useLLM()){const m=bot(`🧠 Rewriting slide ${D.cs+1}…`);
-  try{const out=await generate([{role:'system',content:SYS('slides')},{role:'user',content:`Rewrite this slide. Instruction: ${v}\nKeep the same topic. Output exactly 1 section.\n## ${s.t}\nTEXT: ${s.p}\n${s.b.map(b=>'- '+b).join('\n')}`}],{max_tokens:380});
-   ns=parseLLM(out).secs[0];m.textContent=ns?'🧠 Done.':'⚠ The reply couldn’t be used.'}catch(e){m.textContent='⚠ '+(e.message||e)}}
+  try{const out=await generate([{role:'system',content:'You rewrite presentation slides. Reply with only the new text: one short sentence, then 3 bullet points. Start each bullet with "- ".'},
+    {role:'user',content:`Instruction: ${v}\nSlide title: ${s.t}\nCurrent text: ${s.p}\n${s.b.map(b=>'- '+b).join('\n')}`}],{max_tokens:200});
+   ns=sectionOf(out,s.t);if(!ns.p&&!ns.b.length)ns=null;m.textContent=ns?'🧠 Done.':'⚠ The reply couldn’t be used.'}catch(e){m.textContent='⚠ '+(e.message||e)}}
  if(!ns&&/\b(shorten|condense|simplify|summari[sz]e|shorter|trim)\b/.test(l))ns={t:s.t,p:(s.p.match(/^[^.!?]+[.!?]/)||[s.p])[0],b:s.b.slice(0,3).map(b=>b.split(/[,;—–]/)[0].trim())};
  if(!ns)return useLLM()?'':'Rewriting needs a local model (🧠 Engine below). The built-in engine can still “shorten this slide”.';
  const i=D.cs,imgs=sl.els.filter(e=>e.k==='img'),n2=D.normSecs([ns])[0];P.slides[i]=D.LAY[D.pickLayout(n2,i,P.v||0)](n2,P.theme);P.slides[i].els.push(...imgs);D.sel=null;D.commit();return`Rewrote slide ${i+1}.`}
@@ -240,6 +259,10 @@ async function edit(v,l){const P=D.P,S=P.type==='slides';let m;
  if(S&&/\b(redesign|re-?layout|shuffle|new design|different layout|remix)\b/.test(l)){D.redesign();return'Re-laid out every slide with a fresh design (Ctrl+Z to undo).'}
  if(/\b(rewrite|improve|polish|expand|shorten|simplify|rephrase|reword|summari[sz]e|condense|trim)\b/.test(l)&&!/\b(add|new)\b/.test(l))return rewrite(v,l);
  if(/\bslide numbers?\b/.test(l)&&S){const on=!/\b(remove|delete|hide|no)\b/.test(l);slideNumbers(on);return on?'Added slide numbers.':'Removed slide numbers.'}
+ if(S&&/\b(design elements?|decorations?|decorat\w*|graphics|visual elements?|visuals|flair|ornaments?|embellish\w*|shapes)\b/.test(l)&&!shapeKey(l)){
+  const one=/\b(this|current) slide\b/.test(l);
+  if(/\b(remove|delete|clear|without|hide|no)\b/.test(l))return decorate('none',one);
+  const tk=themeFrom(l),dc=colorsIn(l)[0];return decorate(tk?THEMES[tk].deco:null,one,dc?.hex)}
  const c=colorsIn(l)[0];
  if(c){const verb=/^(please\s+)?(make|turn|change|set|paint|switch|color|colour)\b/.test(l)&&!DECKW.test(l)&&!DOCW.test(l)&&l.split(/\s+/).length<=7;
   const role=/\b(background|bg)\b/.test(l)?'bg':/\b(secondary|second accent|accent ?2)\b/.test(l)?'accent2':/\b(text|font|title) colou?r\b/.test(l)?'fg'
@@ -275,20 +298,21 @@ const HELP=`Here’s what I can do:
 • Create: “8-slide pitch deck for a coffee subscription startup, dark”
 • Docs: “Write a project plan document for a community garden”
 • Paste notes or an outline (3+ lines) and I’ll design it
-• Edit: “make it yellow”, “make it elegant”, “background navy”, “font serif”, “add a slide about pricing”, “add 2 slides about risks”, “delete slide 3”, “move slide 2 to 5”, “duplicate slide”, “redesign”, “bigger text”, “add slide numbers”, “convert to doc”, “rename to Q3 Review”
+• Edit: “make it yellow”, “make it elegant”, “add some modern design elements”, “remove decorations”, “background navy”, “font serif”, “add a slide about pricing”, “add 2 slides about risks”, “delete slide 3”, “move slide 2 to 5”, “duplicate slide”, “redesign”, “bigger text”, “add slide numbers”, “convert to doc”, “rename to Q3 Review”
 • With a local model: “rewrite this slide to be more persuasive”, or ask me anything
 • Shapes: “gold badge that says NEW with shadow” opens Shape Studio
 • Export: “export pptx”, “export pdf”`;
-async function handle(v){const l=v.toLowerCase().trim();
+async function handle(v){const l=v.toLowerCase().trim(),words=l.split(/\s+/).length;
  if(/^(help|\?|what can you do|commands)\b/.test(l))return bot(HELP);
  if(v.trim().split('\n').filter(x=>x.trim()).length>=3)return create(v);
  if(D.P){const r=await edit(v,l);if(r!=null){if(r)bot(r);return}
-  if(/^(please\s+)?(make|turn|change|set)\s+(it|this|everything|the (deck|doc|slides?|document))\b/.test(l)&&!DECKW.test(l.replace(/^.*?\b(it|this|everything)\b/,''))){
-   if(useLLM())return chatAnswer(v);return bot('I didn’t recognize that edit, so nothing changed. Try a theme (“make it elegant”), a color (“make it yellow”), or type “help”.')}}
- const creating=/\b(create|make|build|design|generate|write|draft|prepare|new|need|give me|turn)\b/.test(l);
- if((DECKW.test(l)||DOCW.test(l))&&(creating||l.split(/\s+/).length>2))return create(v);
+  const edity=/^(please\s+)?(can you\s+)?(add|insert|put|change|update|fix|remove|delete|move|edit|replace|use|give (it|this))\b/.test(l)
+   ||/^(please\s+)?(make|turn|set)\s+(it|this|everything|the (deck|doc|slides?|document|title|text))\b/.test(l);
+  if(edity)return bot('I didn’t recognize that edit, so nothing changed. Try: “make it yellow”, “make it elegant”, “add some design elements”, “add a slide about …”, “bigger text”, or type “help”.')}
+ const creating=/^(please\s+)?(can you\s+)?(create|make|build|design|generate|write|draft|prepare|give me|i need|i want|new)\b/.test(l);
+ if((DECKW.test(l)||DOCW.test(l))&&(creating||words>2))return create(v);
  if((shapeKey(l)||/\b(png|icon|transparent|sticker)\b/.test(l))&&D.shapes){D.shapes.open(v);return bot('Opened Shape Studio. Tweak it, then download a transparent PNG, copy it, or add it to your slide.')}
- if(creating&&l.split(/\s+/).length>=3)return create(v);
+ if(words>=3&&(creating||genreOf(l)!=='generic'))return create(v);
  if(useLLM())return chatAnswer(v);
  bot('I’m not sure what to do with that.\n\n'+HELP)}
 
@@ -324,9 +348,9 @@ $a('model').onchange=e=>{CFG.model=e.target.value.trim();saveCfg();ui()};
 $a('test').onclick=async()=>{status('Testing…','load');try{const r=await fetch(CFG.url.replace(/\/$/,'')+'/api/tags'),j=await r.json(),names=(j.models||[]).map(m=>m.name);
  status(names.length?`✓ Connected. Installed: ${names.join(', ')}${names.some(n=>n.startsWith(CFG.model))?'':`\n“${CFG.model}” not found: run  ollama pull ${CFG.model}`}`:`✓ Connected, but no models yet. Run: ollama pull ${CFG.model}`,'ok')}
  catch(e){status('⚠ Can’t reach Ollama. Start it, and if it’s running set OLLAMA_ORIGINS=* then restart it.','err')}};
-(async()=>{const nm=await KV.get('modelName');if(nm)G.name=nm;ui();if(CFG.mode==='gguf'&&nm)status(`Remembered model: ${nm}. It loads on first use (you may be asked to allow file access).`)})();
+(async()=>{const nm=await KV.get('modelName');if(nm)G.name=nm;ui();if(CFG.mode==='gguf'&&nm)status(`Remembered model: ${nm}. It reloads automatically on your next request (Chrome may ask you to allow file access).`)})();
 
 /* ================= Register ================= */
-D.ai={handle,generate,create,edit,parseLLM,templateSecs,topicOf,get config(){return CFG}};
+D.ai={handle,generate,create,edit,decorate,llmOutline,templateSecs,topicOf,get config(){return CFG}};
 bot('🧠 AI module ready. Describe a deck or doc, paste notes, or type “help”. Open 🧠 Engine below to use a local model file.');
 })();
