@@ -2,7 +2,8 @@
    - Local model file (.gguf via wllama, runs in the tab; engine from ./engine/esm/ or jsDelivr)
    - Ollama app on this computer
    - Online model via API key (Gemini, OpenRouter, Groq, OpenAI, Anthropic, or any OpenAI-compatible URL)
-   Small local models write one section at a time; online models write the whole outline in one pass. */
+   Creation requests are recognized before edit keywords. Decks can include image placeholders
+   (double-click a gray box to add a picture). */
 (()=>{'use strict';
 const D=window.DF;if(!D)return;
 const{esc,cap,THEMES}=D;
@@ -11,6 +12,7 @@ const bot=(t,a)=>D.bot(t,a);
 /* ================= Vocabulary ================= */
 const DECKW=/\b(slides?|slideshow|deck|presentation|pitch|keynote|powerpoint|pptx)\b/;
 const DOCW=/\b(docs?|document|report|essay|letter|memo|proposal|article|newsletter|resume|cv|handout|worksheet|guide|paper|brief|word|write-?up|notes|outline)\b/;
+const IMGW=/\b(images?|pictures?|photos?|photographs?|visuals?)\b/;
 const THEME_WORDS=[[/\b(dark|night|black|midnight)\b/,'dark'],[/\b(neon|tech|cyber|futuristic|gaming|sci-?fi)\b/,'neon'],[/\b(corporate|business|professional|formal|executive)\b/,'corporate'],
  [/\b(minimal|minimalist|clean|simple|monochrome)\b/,'minimal'],[/\b(elegant|luxury|classic|wedding|vintage)\b/,'elegant'],[/\b(playful|fun|kids?|colou?rful|bright)\b/,'playful'],
  [/\b(nature|green|eco|environment\w*|garden|forest)\b/,'nature'],[/\b(ocean|blue|sea|water|marine|calm)\b/,'ocean'],[/\b(sunset|warm|orange|autumn|fall)\b/,'sunset'],[/\b(modern|sleek|startup)\b/,'modern']];
@@ -26,6 +28,15 @@ const toTitle=s=>s.replace(/\b([a-z])([a-z']*)/g,(m,a,b,o)=>o>0&&/^(a|an|the|and
 
 /* ================= Content templates ({T} = topic) ================= */
 const GENRES={
+ template:{k:/\btemplates?\b/,sub:'Reusable Template',s:[
+  ['Introduction','[One sentence that sets up your topic and why it matters.]',['[Key point one]','[Key point two]','[Key point three]']],
+  ['The Challenge','[Describe the problem or opportunity in one or two sentences.]',['[Who is affected]','[What it costs or risks]','[Why it matters now]']],
+  ['Our Approach','[Summarize your solution, idea or plan.]',['[Step or feature one]','[Step or feature two]','[Step or feature three]']],
+  ['Key Details','[Add the most important facts or specifics.]',['[Detail one]','[Detail two]','[Detail three]','[Detail four]']],
+  ['Results','[Share outcomes, data or evidence.]',['[Result or metric one]','[Result or metric two]','[Result or metric three]']],
+  ['Timeline','[Outline the plan or schedule.]',['[Phase one: dates]','[Phase two: dates]','[Phase three: dates]']],
+  ['Team','[Introduce the people involved.]',['[Name, role]','[Name, role]','[Name, role]']],
+  ['Next Steps','[What should the audience do next?]',['[Action one]','[Action two]','[Action three]']]]},
  pitch:{k:/\b(pitch|startup|investors?|fundrais\w*|venture|seed round)\b/,sub:'Investor Presentation',s:[
   ['The Problem','People dealing with {T} face friction that costs time, money and focus.',['Current options are slow, fragmented or costly','Users rely on workarounds','The pain grows as needs scale']],
   ['Our Solution','{T} removes that friction with a simple, focused experience.',['One streamlined workflow','Built for speed and clarity','Value from day one']],
@@ -97,7 +108,11 @@ function templateSecs(g,topic,n){const pool=[...GENRES[g].s];for(const s of GENR
 function topicSec(topic){const tl=topic.toLowerCase(),T=D.P?.name||topic;
  for(const s of Object.values(GENRES).flatMap(g=>g.s).concat(EXTRA))if(s[0].toLowerCase()===tl||(tl.length>3&&s[0].toLowerCase().includes(tl)))return{t:s[0],p:fillT(s[1],T),b:s[2].map(x=>fillT(x,T))};
  return{t:toTitle(topic),p:`A closer look at ${topic} and what it means for ${T}.`,b:[`What ${topic} involves`,`Why ${topic} matters`,`How we approach ${topic}`,`Next steps for ${topic}`]}}
-function topicOf(msg){let m=msg.match(/["“]([^"”]+)["”]/);if(m)return m[1].trim();let s=msg.replace(/\s+/g,' ').trim();
+const EXPLICIT=/\b(about|on|regarding|covering|titled|called|explaining)\s+/i;
+function cleanReq(msg){const first=(String(msg).replace(/\s+/g,' ').trim().match(/^.+?[.!?](?=\s|$)/)||[msg])[0];
+ return first.replace(/\b(that|which)\s+(can|could|should|will)\s+(easily\s+)?be\s+(reused|re-used|edited|customi[sz]ed)\b/gi,' ')
+  .replace(/\b(with|and|has|have|having|include|including)?\s*(some\s+)?(places?|spots?|spaces?|room|slots?|areas?)\s+for\s+(images?|pictures?|photos?)\b/gi,' ').replace(/\s+/g,' ').trim()}
+function topicOf(msg){let m=msg.match(/["“]([^"”]+)["”]/);if(m)return m[1].trim();let s=cleanReq(msg);
  m=s.match(/\b(?:about|on|regarding|covering|titled|called|explaining|for)\s+(.+)/i);
  if(m)s=m[1];else s=s.replace(/^(please\s+)?(can you\s+)?(make|create|build|design|generate|write|draft|give me|i need|prepare)\s+(me\s+)?/i,'').replace(/\b(\d+\s*-?\s*)?(slides?|slideshow|deck|presentation|document|doc)\b/gi,' ');
  s=s.replace(/[,;]?\s*\b(with|using|in)\s+(a|an|the)?\s*\w+(\s+\w+)?\s+(theme|style|look|colou?rs?|font)\b.*$/i,'').replace(/[,;(]\s*(dark|light|minimal|modern|corporate|elegant|playful|neon|ocean|nature|sunset|doc|document)\b.*$/i,'')
@@ -111,6 +126,54 @@ function parseOutline(text){let title='';const secs=[];let cur=null;
   else if(l.length<60&&!/[.!?]$/.test(l)){cur={t:l.replace(/:$/,''),p:'',b:[]};secs.push(cur)}
   else{if(!cur){cur={t:'Overview',p:'',b:[]};secs.push(cur)}cur.p+=(cur.p?' ':'')+l}}
  return{title,secs}}
+
+/* ================= Image placeholders & image layouts ================= */
+const PHC={};
+function phSrc(w,h){w=Math.round(w);h=Math.round(h);const key=w+'x'+h;if(PHC[key])return PHC[key];
+ const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');
+ x.fillStyle='rgba(148,163,184,0.16)';x.fillRect(0,0,w,h);x.strokeStyle='#94a3b8';x.lineWidth=3;x.setLineDash([12,8]);x.strokeRect(1.5,1.5,w-3,h-3);x.setLineDash([]);
+ const s=Math.min(w,h)*.24,cx=w/2,cy=h/2-s*.3;x.lineWidth=Math.max(2,s*.06);x.strokeRect(cx-s*.6,cy-s*.45,s*1.2,s*.9);x.fillStyle='#94a3b8';
+ x.beginPath();x.moveTo(cx-s*.5,cy+s*.35);x.lineTo(cx-s*.15,cy-s*.05);x.lineTo(cx+s*.1,cy+s*.2);x.lineTo(cx+s*.25,cy+s*.05);x.lineTo(cx+s*.5,cy+s*.35);x.closePath();x.fill();
+ x.beginPath();x.arc(cx+s*.28,cy-s*.2,s*.1,0,7);x.fill();
+ x.font=`600 ${Math.round(Math.max(12,Math.min(22,s*.3)))}px Arial`;x.textAlign='center';x.textBaseline='top';x.fillText('Add image',cx,cy+s*.62);
+ return PHC[key]=c.toDataURL('image/png')}
+const phImg=(x,y,w,h)=>({id:D.uid(),k:'img',x,y,w,h,src:phSrc(w,h),op:1,tag:'ph'});
+async function cropTo(src,w,h){const im=await D.loadImg(src),iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,ar=w/h;let sw=iw,sh=iw/ar;if(sh>ih){sh=ih;sw=ih*ar}
+ const ow=Math.round(Math.min(1600,Math.max(w*2,400))),oh=Math.max(1,Math.round(ow/ar)),c=document.createElement('canvas');c.width=ow;c.height=oh;
+ c.getContext('2d').drawImage(im,(iw-sw)/2,(ih-sh)/2,sw,sh,0,0,ow,oh);return c.toDataURL(/^data:image\/(png|gif|webp|svg)/.test(src)?'image/png':'image/jpeg',.88)}
+const hd=s=>[D.T_(s,60,40,840,64,{sz:s.length>40?28:34,b:1,f:'head',va:'m'}),D.S_('rect',60,110,56,5,'@accent')];
+const short=(p,n)=>p.length>n?((p.match(/^[^.!?]+[.!?]/)||[p.slice(0,n).replace(/\s+\S*$/,'')+'…'])[0]):p;
+function txtCol(s,x,w){const out=[];let y=145;const p=short(s.p||'',150);
+ if(p){const lines=Math.ceil(p.length/(w/9.5)),h=Math.round(lines*18*1.35)+8;out.push(D.T_(p,x,y,w,h,{sz:18,c:'@muted',lh:1.35}));y+=h+12}
+ if(s.b.length)out.push(D.T_(s.b.join('\n'),x,y,w,Math.max(120,490-y),{sz:s.b.length>4?18:20,bul:1,lh:1.4}));return out}
+const LAYX={
+ imgRight:(s,t)=>D.slide([...D.deco(t,'content'),...hd(s.t),...txtCol(s,60,440),phImg(530,145,370,340)]),
+ imgLeft:(s,t)=>D.slide([...D.deco(t,'content'),...hd(s.t),phImg(60,145,370,340),...txtCol(s,460,440)]),
+ imgGrid:(s,t)=>{const els=[...D.deco(t,'content'),...hd(s.t)];s.b.slice(0,3).forEach((b,i)=>{const x=60+i*286;els.push(phImg(x,145,268,190),D.T_(b,x,350,268,140,{sz:17,lh:1.3,tag:'item'}))});return D.slide(els)},
+ imgHero:(s,t)=>D.slide([phImg(0,0,960,320),D.S_('rect',60,345,56,5,'@accent'),D.T_(s.t,60,358,840,56,{sz:32,b:1,f:'head',va:'m'}),D.T_(short(s.p||s.b.join(' · '),200),60,420,840,90,{sz:18,c:'@muted',lh:1.4})])};
+const sTitleImg=(title,sub,t)=>D.slide([phImg(500,0,460,540),D.S_('rect',60,150,72,6,'@accent'),D.T_(title,60,170,410,170,{sz:title.length>28?34:44,b:1,f:'head',va:'b',lh:1.1}),D.T_(sub||'',60,352,410,70,{sz:20,c:'@muted'})]);
+const IMGCYC=['imgRight','bulletsCard','imgLeft','imgGrid','cards','imgHero','twocol','split'];
+function imgLayout(s,i,v){let L=IMGCYC[(i+v)%IMGCYC.length];
+ if(!s.b.length)return'imgHero';
+ if((L==='imgGrid'||L==='cards')&&s.b.length<3)L='imgRight';
+ if(L==='bulletsCard'&&!s.p)L='imgLeft';
+ if(L==='twocol'&&s.b.length<4)L='imgRight';
+ if((L==='imgRight'||L==='imgLeft')&&s.b.length>5)L='twocol';
+ return L}
+function buildImageDeck(title,sub,secs,t,v=0,agenda=secs.length>=4){const out=[sTitleImg(title,sub,t)];if(agenda)out.push(D.sAgenda(secs,t));
+ secs.forEach((s,i)=>{const L=imgLayout(s,i,v),ss=(L==='imgGrid'||L==='cards')?{...s,b:s.b.slice(0,3)}:s;out.push(LAYX[L]?LAYX[L](ss,t):D.LAY[L](ss,t))});
+ out.push(D.sClose(title,t));return out}
+async function imageRedesign(){const P=D.P,o=D.extractSecs(P),pics=[];P.slides.forEach(s=>s.els.forEach(e=>{if(e.k==='img'&&e.tag!=='ph')pics.push(e.src)}));
+ P.v=(P.v||0)+1;P.slides=buildImageDeck(o.title,o.sub,D.normSecs(o.secs),P.theme,P.v);let k=0;
+ for(const s of P.slides)for(let j=0;j<s.els.length&&k<pics.length;j++){const e=s.els[j];if(e.tag==='ph'){try{s.els[j]={...e,src:await cropTo(pics[k],e.w,e.h),tag:undefined}}catch(_){}k++}}
+ D.cs=0;D.sel=null;D.commit();return`Redesigned the deck${pics.length?' and moved your pictures into the new image boxes':''} (Ctrl+Z to undo).`}
+/* double-click any image or placeholder to choose a picture */
+document.getElementById('scaler').addEventListener('dblclick',ev=>{const n=ev.target.closest('.el'),P=D.P;if(!n||!P||P.type!=='slides')return;
+ const e=P.slides[D.cs]?.els.find(x=>x.id===n.dataset.id);if(!e||e.k!=='img')return;
+ const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
+ inp.onchange=async()=>{const f=inp.files[0];if(!f)return;try{e.src=await cropTo(await D.readURL(f),e.w,e.h);delete e.tag;D.commit();D.toast(e.tag?'':'Image added')}catch(_){D.toast('Couldn’t read that image')}};inp.click()});
+/* toolbar Redesign keeps image boxes for image decks */
+document.getElementById('tb').addEventListener('click',e=>{if(e.target.closest('button[data-a="redesign"]')&&D.P?.imgDeck){e.stopImmediatePropagation();imageRedesign().then(m=>D.toast('Redesigned. Ctrl+Z to undo'))}},true);
 
 /* ================= Settings ================= */
 const CFG=Object.assign({mode:'builtin',engine:'./engine/esm/',url:'http://localhost:11434',model:'qwen2.5:1.5b',ctx:2048,gpu:false,prov:'gemini',keys:{},models:{},customBase:''},(()=>{try{return JSON.parse(localStorage.getItem('df-ai')||'{}')}catch(e){return{}}})());
@@ -237,6 +300,8 @@ function parseLLM(txt){let title='',sub='',cur=null;const secs=[],clean=s=>s.rep
  secs.forEach(s=>{s.b=s.b.filter(Boolean).slice(0,6);if(s.p.length>500)s.p=s.p.slice(0,500)});
  return{title,sub,secs:secs.filter(s=>s.t&&(s.p||s.b.length))}}
 const SYS_ONLINE=kind=>`You are DocForge, an expert writer of ${kind==='doc'?'documents':'slide presentations'}. Write specific, accurate, engaging content tailored to the request's audience, tone and purpose. ${kind==='doc'?'Each section has a 2-4 sentence paragraph plus 3-5 bullet points.':'Each slide has one short sentence plus 3-5 concise bullet points of under 12 words each.'}
+If the request asks for a template, write reusable example content with clear [bracketed] spots the user can replace, and make each section a different, useful kind of slide.
+The app handles layout, theme and image placeholders itself, so write only text.
 Reply with plain text only, no markdown bold and no commentary, in exactly this layout:
 TITLE: the title
 SUBTITLE: one short line
@@ -270,7 +335,6 @@ async function llmOutline(topic,kind,n,l,ctx){const g=genreOf(l||topic.toLowerCa
    secs.push(s)}
   m.textContent=`🧠 ${engName()} wrote ${secs.length} section${secs.length>1?'s':''} in ${sec()} s.`;return{secs}}
  catch(e){m.textContent='⚠ '+(e.message||e)+' Used the built-in engine instead.';return null}}
-/* online models get the full request in one pass; small local models go step by step */
 function writeOutline(topic,kind,n,l,req,ctx){
  if(CFG.mode==='online')return onlineOutline(ctx?`${req} (new ${kind==='doc'?'section(s)':'slide(s)'} to add to an existing ${kind==='doc'?'document':'deck'} titled "${ctx}")`:req,kind,n);
  return llmOutline(topic,kind,n,l,ctx)}
@@ -282,18 +346,25 @@ async function chatAnswer(v){const m=bot('…');
 async function create(v){let text=v.trim(),cmd=text;const lines=text.split('\n').filter(x=>x.trim()),multi=lines.length>=3;
  if(multi){if(/\b(make|create|turn|convert|build|design|generate|write|into|from)\b/i.test(lines[0])&&lines[0].length<140){cmd=lines[0];text=lines.slice(1).join('\n')}else cmd=''}
  const l=cmd.toLowerCase(),kind=DOCW.test(l)&&!DECKW.test(l)?'doc':'slides',tk=themeFrom(l)||(kind==='doc'?'corporate':'modern'),
-  nm=l.match(/(\d+)\s*-?\s*(?:slides?|pages?|sections?|parts?)/),n=nm?Math.max(1,Math.min(30,+nm[1])):null,g=genreOf(l);
+  nm=l.match(/(\d+)\s*-?\s*(?:slides?|pages?|sections?|parts?)/),n=nm?Math.max(1,Math.min(30,+nm[1])):null,g=genreOf(l),
+  imgs=kind==='slides'&&IMGW.test(l);
  let title,sub='',secs;
  if(multi){const o=parseOutline(text);title=o.title||'Untitled';secs=o.secs}
- else{const topic=topicOf(v);title=toTitle(topic);const total=n||8,count=kind==='slides'?Math.max(1,total-2-(total>=7?1:0)):(n||GENRES[g].s.length);
+ else{let topic=topicOf(v);
+  if(g==='template'&&!EXPLICIT.test(cleanReq(v)))topic=`${tk&&themeFrom(l)?THEMES[tk].name+' ':''}${kind==='doc'?'Document':'Presentation'} Template`;
+  title=toTitle(topic);const total=n||8,count=kind==='slides'?Math.max(1,total-2-(total>=7?1:0)):(n||GENRES[g].s.length);
   sub=GENRES[g].sub+(kind==='doc'?' · '+new Date().toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):'');
   if(useLLM()){const o=await writeOutline(topic,kind,count,l,v);if(o){secs=o.secs.slice(0,count);if(o.title)title=o.title;if(o.sub)sub=o.sub}}
   if(!secs)secs=templateSecs(g,topic,count)}
  if(!secs.length)secs=[{t:'Overview',p:'',b:['Add your first point']}];
- const p=D.newProject(kind,title,tk);
- if(kind==='slides')p.slides=D.buildDeck(title,sub,D.normSecs(secs),p.theme,0,n?n>=7:secs.length>=4);else p.blocks=D.buildDoc(title,sub,secs);
+ const p=D.newProject(kind,title,tk),agenda=n?n>=7:secs.length>=4;
+ if(kind==='slides'){if(imgs){p.slides=buildImageDeck(title,sub,D.normSecs(secs),p.theme,0,agenda);p.imgDeck=1}else p.slides=D.buildDeck(title,sub,D.normSecs(secs),p.theme,0,agenda)}
+ else p.blocks=D.buildDoc(title,sub,secs);
  D.addProject(p);
- bot(`✅ Created “${title}”: ${kind==='slides'?p.slides.length+' slides':secs.length+' sections'}, ${p.theme.name} theme.${useLLM()?' AI can get facts wrong, so check the content.':' (Template text. Pick an AI engine under 🧠 Engine for written content.)'}\nTry: “make it yellow”, “add some modern design elements”, “add a slide about pricing”, “redesign”, or Export ▸ ${kind==='slides'?'.pptx':'.docx'}.`)}
+ bot(`✅ Created “${title}”: ${kind==='slides'?p.slides.length+' slides':secs.length+' sections'}, ${p.theme.name} theme.`
+  +(imgs?'\n🖼 Double-click any gray “Add image” box to drop in a picture. In Google Slides, right-click a box → Replace image.':'')
+  +(useLLM()?' AI can get facts wrong, so check the content.':g==='template'?' Replace the [bracketed] text with your own.':' (Template text. Pick an AI engine under 🧠 Engine for written content.)')
+  +`\nTry: “make it yellow”, “add some modern design elements”, “add a slide about …”, “redesign”, or Export ▸ ${kind==='slides'?'.pptx':'.docx'}.`)}
 
 /* ================= Edits ================= */
 const DECOS=['blobs','dots','bar','neon','frame','line'],DNAME={blobs:'soft blob',dots:'playful dot',bar:'side bar',neon:'neon line',frame:'elegant frame',line:'minimal line'};
@@ -312,10 +383,14 @@ async function addSections(topic,cnt,l){const P=D.P,S=P.type==='slides',t=P.them
  topic=topic||'New Section';let secs=null;
  if(useLLM()){const o=await writeOutline(topic,P.type,cnt,l,`${cnt} ${P.type==='doc'?'section':'slide'}${cnt>1?'s':''} about ${topic}`,P.name);if(o)secs=o.secs.slice(0,cnt)}
  if(!secs)secs=cnt>1?templateSecs(genreOf(topic.toLowerCase()),topic,cnt):[topicSec(topic)];
- if(S){const force=/\bquote\b/.test(l)?'quote':/\b(two[- ]col\w*|comparison|compare|versus|vs)\b/.test(l)?'twocol':/\b(cards?|steps?)\b/.test(l)?'cards':/\bsplit\b/.test(l)?'split':null;
-  const news=D.normSecs(secs).map((s,i)=>{const L=force||D.pickLayout(s,P.slides.length+i,P.v||0);if(L==='quote'&&!s.p)s.p=s.b.join('. ');if(L==='cards'){s.b=s.b.slice(0,3);while(s.b.length<3)s.b.push('Add a point')}return D.LAY[L](s,t)});
+ if(S){const force=/\bquote\b/.test(l)?'quote':/\b(two[- ]col\w*|comparison|compare|versus|vs)\b/.test(l)?'twocol':/\b(cards?|steps?)\b/.test(l)?'cards':/\bsplit\b/.test(l)?'split':null,
+   withImg=!force&&(P.imgDeck||IMGW.test(l));
+  const news=D.normSecs(secs).map((s,i)=>{if(withImg&&s.b.length&&s.b.length<=5)return LAYX[(P.slides.length+i)%2?'imgLeft':'imgRight'](s,t);
+   const L=force||D.pickLayout(s,P.slides.length+i,P.v||0);if(L==='quote'&&!s.p)s.p=s.b.join('. ');if(L==='cards'){s.b=s.b.slice(0,3);while(s.b.length<3)s.b.push('Add a point')}return D.LAY[L](s,t)});
   P.slides.splice(D.cs+1,0,...news);D.cs=D.cs+1;D.sel=null;D.commit();return`Added ${news.length} slide${news.length>1?'s':''} about “${topic}”.`}
  P.blocks.push(...D.secsToBlocks(secs));D.commit();return`Added ${secs.length} section${secs.length>1?'s':''} about “${topic}”.`}
+function addFromText(v,l){const tm=v.match(/\b(?:about|on|for|called|titled|named|regarding)\s+["“]?(.+?)["”]?\s*$/i)||v.match(/:\s*(.+)$/),nm=l.match(/\b(\d+|one|two|three|four|five|six)\s+(?:more\s+|new\s+)?(?:slides|sections|pages)/);
+ return addSections(tm?tm[1].replace(/[.!]+$/,''):'',nm?Math.min(10,+nm[1]||WORDN[nm[1]]):1,l)}
 async function rewrite(v,l){const P=D.P;if(P.type!=='slides')return'Rewriting works on slides. In docs, edit the text directly or say “add a section about …”.';
  const sl=P.slides[D.cs],s=D.extractSecs({type:'slides',slides:[{els:[]},sl]}).secs[0];if(!s)return'This slide has no text to rewrite.';let ns=null;
  if(useLLM()){const m=bot(`${CFG.mode==='online'?'🌐':'🧠'} Rewriting slide ${D.cs+1}…`);
@@ -338,10 +413,12 @@ async function edit(v,l){const P=D.P,S=P.type==='slides';let m;
  if(S&&/\b(present|slideshow|play)\b/.test(l)){D.present();return'Presenting. Use ← → to move, Esc to exit.'}
  if(/\b(export|download|save as)\b/.test(l)){const id=/pdf/.test(l)?'pdf':/png|image/.test(l)?'png':/html/.test(l)?'html':/markdown|\bmd\b/.test(l)?'md':S?'pptx':'docx';
   if(!D.exportAs)return'Exporting needs docforge-io.js (Part 2).';return await D.exportAs(id)?`Exporting ${id.toUpperCase()}…`:`${id.toUpperCase()} isn’t available for this project type.`}
- if(S&&/\b(redesign|re-?layout|shuffle|new design|different layout|remix)\b/.test(l)){D.redesign();return'Re-laid out every slide with a fresh design (Ctrl+Z to undo).'}
+ if(S&&/\b(redesign|re-?layout|shuffle|new design|different layout|remix)\b/.test(l)){if(P.imgDeck)return imageRedesign();D.redesign();return'Re-laid out every slide with a fresh design (Ctrl+Z to undo).'}
  if(/\b(rewrite|improve|polish|expand|shorten|simplify|rephrase|reword|summari[sz]e|condense|trim)\b/.test(l)&&!/\b(add|new)\b/.test(l))return rewrite(v,l);
  if(/\bslide numbers?\b/.test(l)&&S){const on=!/\b(remove|delete|hide|no)\b/.test(l);slideNumbers(on);return on?'Added slide numbers.':'Removed slide numbers.'}
- if(S&&/\b(design elements?|decorations?|decorat\w*|graphics|visual elements?|visuals|flair|ornaments?|embellish\w*|shapes)\b/.test(l)&&!shapeKey(l)){
+ if(S&&(/\b(image|picture|photo)\s*(placeholder|slot|box|space|area|spot|frame)s?\b/.test(l)||/\b(place|spot|space|room|area)s?\s+for\s+(an?\s+)?(image|picture|photo)s?\b/.test(l))){
+  P.slides[D.cs].els.push(phImg(530,145,370,340));D.commit();return'Added an image placeholder to this slide. Drag it into place, then double-click it to choose a picture.'}
+ if(S&&/\b(design elements?|decorations?|decorat\w*|graphics|visual elements?|flair|ornaments?|embellish\w*|shapes)\b/.test(l)&&!shapeKey(l)){
   const one=/\b(this|current) slide\b/.test(l);
   if(/\b(remove|delete|clear|without|hide|no)\b/.test(l))return decorate('none',one);
   const tk=themeFrom(l),dc=colorsIn(l)[0];return decorate(tk?THEMES[tk].deco:null,one,dc?.hex)}
@@ -355,10 +432,8 @@ async function edit(v,l){const P=D.P,S=P.type==='slides';let m;
  const f=fontFrom(l);
  if(f&&/\b(font|typeface|type|heading|body|serif|sans|mono)\b/.test(l)){if(/\b(heading|title)s?\b/.test(l))P.theme.head=f;else if(/\bbody\b/.test(l))P.theme.font=f;else P.theme.head=P.theme.font=f;D.commit();return`Font set to ${f}.`}
  const th=themeFrom(l);
- if(th&&!/\b(add|insert|about|on)\b/.test(l)){D.applyTheme(th);return`Applied the ${THEMES[th].name} theme.`}
- if(/\b(add|insert|append|create|new)\b.*?\b(slides?|sections?|pages?|chapters?|parts?)\b/.test(l)){
-  const tm=v.match(/\b(?:about|on|for|called|titled|named|regarding)\s+["“]?(.+?)["”]?\s*$/i)||v.match(/:\s*(.+)$/),nm=l.match(/\b(\d+|one|two|three|four|five|six)\s+(?:more\s+|new\s+)?(?:slides|sections|pages)/);
-  return addSections(tm?tm[1].replace(/[.!]+$/,''):'',nm?Math.min(10,+nm[1]||WORDN[nm[1]]):1,l)}
+ if(th&&!/\b(add|insert|about|on)\b/.test(l)&&l.split(/\s+/).length<=10){D.applyTheme(th);return`Applied the ${THEMES[th].name} theme.`}
+ if(/\b(add|insert|append|create|new)\b.*?\b(slides?|sections?|pages?|chapters?|parts?)\b/.test(l))return addFromText(v,l);
  if(/\b(delete|remove)\b/.test(l)){
   if(S){if(D.sel&&/\b(this|selected|element|shape|text|image)\b/.test(l)&&!/\bslide\b/.test(l)){D.delEl();return'Deleted.'}
    m=l.match(/slide\s*(\d+)/);const i=m?+m[1]-1:/\blast\b/.test(l)?P.slides.length-1:D.cs;if(!P.slides[i])return`There’s no slide ${i+1}.`;D.delSlide(i);return`Deleted slide ${i+1}.`}
@@ -378,18 +453,24 @@ async function edit(v,l){const P=D.P,S=P.type==='slides';let m;
 /* ================= Router ================= */
 const HELP=`Here’s what I can do:
 • Create: “8-slide pitch deck for a coffee subscription startup, dark”
+• Templates with pictures: “10 slide modern template with places for images”
 • Docs: “Write a project plan document for a community garden”
 • Paste notes or an outline (3+ lines) and I’ll design it
-• Edit: “make it yellow”, “make it elegant”, “add some modern design elements”, “remove decorations”, “background navy”, “font serif”, “add a slide about pricing”, “add 2 slides about risks”, “delete slide 3”, “move slide 2 to 5”, “duplicate slide”, “redesign”, “bigger text”, “add slide numbers”, “convert to doc”, “rename to Q3 Review”
+• Edit: “make it yellow”, “make it elegant”, “add some modern design elements”, “add an image placeholder”, “remove decorations”, “background navy”, “font serif”, “add a slide about pricing”, “delete slide 3”, “move slide 2 to 5”, “redesign”, “bigger text”, “add slide numbers”, “convert to doc”, “rename to Q3 Review”
+• Pictures: double-click any image or gray “Add image” box to choose a picture
 • With an AI engine: “rewrite this slide to be more persuasive”, or ask me anything
 • Shapes: “gold badge that says NEW with shadow” opens Shape Studio
 • Export: “export pptx”, “export pdf”`;
 async function handle(v){const l=v.toLowerCase().trim(),words=l.split(/\s+/).length;
  if(/^(help|\?|what can you do|commands)\b/.test(l))return bot(HELP);
  if(v.trim().split('\n').filter(x=>x.trim()).length>=3)return create(v);
+ const makeIt=/^(please\s+)?(make|turn|set)\s+(it|this|everything|the (deck|doc|slides?|document|title|text))\b/.test(l);
+ const createVerb=/^(please\s+)?(can you\s+)?(could you\s+)?(i (need|want)( you)?( to)?\s+)?(make|create|build|design|generate|write|draft|prepare|give me|produce)\s+(me\s+)?(a|an|my|the|another|new|one|some|\d+)\b/.test(l);
+ const single=D.P&&/^(please\s+)?(can you\s+)?(make|create|write|build|design|give me)\s+(me\s+)?(a|an|one|another|new|\d+ more)\s+(new\s+)?(slides?|sections?|pages?)\b/.test(l)&&!/\b(deck|presentation|slideshow|template)\b/.test(l);
+ if(single){bot(await addFromText(v,l));return}
+ if(createVerb&&!makeIt&&(DECKW.test(l)||DOCW.test(l)||/\btemplates?\b/.test(l)||genreOf(l)!=='generic'||words>=8))return create(v);
  if(D.P){const r=await edit(v,l);if(r!=null){if(r)bot(r);return}
-  const edity=/^(please\s+)?(can you\s+)?(add|insert|put|change|update|fix|remove|delete|move|edit|replace|use|give (it|this))\b/.test(l)
-   ||/^(please\s+)?(make|turn|set)\s+(it|this|everything|the (deck|doc|slides?|document|title|text))\b/.test(l);
+  const edity=/^(please\s+)?(can you\s+)?(add|insert|put|change|update|fix|remove|delete|move|edit|replace|use|give (it|this))\b/.test(l)||makeIt;
   if(edity)return bot('I didn’t recognize that edit, so nothing changed. Try: “make it yellow”, “make it elegant”, “add some design elements”, “add a slide about …”, “bigger text”, or type “help”.')}
  const creating=/^(please\s+)?(can you\s+)?(create|make|build|design|generate|write|draft|prepare|give me|i need|i want|new)\b/.test(l);
  if((DECKW.test(l)||DOCW.test(l))&&(creating||words>2))return create(v);
@@ -467,6 +548,6 @@ $a('otest').onclick=async()=>{status(`Testing ${engName()}…`,'load');const t0=
  if(CFG.mode==='online')status(apiKey()&&omodel()?`Online: ${engName()}.`:'Online mode: paste an API key and pick a model.')})();
 
 /* ================= Register ================= */
-D.ai={handle,generate,create,edit,decorate,llmOutline,onlineOutline,parseLLM,templateSecs,topicOf,get config(){return CFG}};
+D.ai={handle,generate,create,edit,decorate,llmOutline,onlineOutline,parseLLM,templateSecs,topicOf,buildImageDeck,phImg,get config(){return CFG}};
 bot('🧠 AI module ready. Describe a deck or doc, paste notes, or type “help”. Open 🧠 Engine below to choose an AI engine.');
 })();
